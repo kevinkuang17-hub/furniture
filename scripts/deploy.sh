@@ -24,6 +24,24 @@ else
   echo "[1/5] Docker 已就绪: $(docker --version)"
 fi
 
+# 1.5 国内华为云 ECS 自动配置 Docker 镜像加速源（解决 registry-1.docker.io 超时）
+if [ ! -f "/etc/docker/daemon.json" ] || ! grep -q "registry-mirrors" /etc/docker/daemon.json 2>/dev/null; then
+  echo "[1.5/5] 配置国内 Docker 镜像加速源..."
+  sudo mkdir -p /etc/docker
+  cat <<'EOF' | sudo tee /etc/docker/daemon.json >/dev/null
+{
+  "registry-mirrors": [
+    "https://docker.m.daocloud.io",
+    "https://docker.1panel.live",
+    "https://hub.rat.dev",
+    "https://dockerproxy.net"
+  ]
+}
+EOF
+  sudo systemctl daemon-reload
+  sudo systemctl restart docker
+fi
+
 # 2. 初始化 .env 并写入目标域名
 echo "[2/5] 配置环境变量 (.env)..."
 if [ ! -f ".env" ]; then
