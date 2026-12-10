@@ -8,6 +8,7 @@ export default function App() {
   const [loginStep, setLoginStep] = useState<1 | 2>(1);
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
   const [challengeId, setChallengeId] = useState('');
   const [code2FA, setCode2FA] = useState('');
   const [authMsg, setAuthMsg] = useState('');
@@ -263,84 +264,190 @@ export default function App() {
     loadDashboard();
   }
 
-  // ==================== 登录 + 二次认证（2FA）保护页 ====================
+  // ==================== 登录 + 二次认证（2FA）大厂左右分栏高定保护页 ====================
   if (!token) {
     return (
-      <div className="min-h-screen bg-[#181818] flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl p-8 shadow-2xl space-y-6">
-          <div className="text-center space-y-1.5">
-            <div className="text-xl font-bold tracking-[0.2em] text-[#111111]">AIKSTAR ADMIN</div>
-            <div className="text-sm text-[#4B4B4B]">极简家具全渠道管理中台 · 密码 + 二次安全认证</div>
+      <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-white text-[#111111]">
+        {/* 左侧：意式极简实景画廊视觉区 */}
+        <div className="hidden lg:flex lg:col-span-7 relative overflow-hidden bg-[#181818] text-white flex-col justify-between p-12">
+          <img
+            src="https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1600&q=85"
+            alt="Aikstar 极简家具美学空间"
+            className="absolute inset-0 w-full h-full object-cover opacity-55"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#111111]/90 via-[#111111]/35 to-[#111111]/60" />
+
+          {/* 顶部品牌标识 */}
+          <div className="relative z-10 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/15 backdrop-blur border border-white/25 flex items-center justify-center font-bold tracking-wider text-sm">
+                AK
+              </div>
+              <div>
+                <div className="text-lg font-bold tracking-[0.22em]">AIKSTAR</div>
+                <div className="text-xs text-white/75 tracking-wider">极简家具全渠道数字化中台</div>
+              </div>
+            </div>
+            <span className="px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur border border-white/20 text-xs text-white/90">
+              华为云 ECS · 安全加密中台
+            </span>
           </div>
 
-          {/* 步骤指示 */}
-          <div className="grid grid-cols-2 gap-2 text-xs text-center">
-            <div className={`py-2 rounded-lg font-semibold ${loginStep === 1 ? 'bg-[#111111] text-white' : 'bg-[#F2EFE9] text-[#555]'}`}>
-              1. 账号密码校验
+          {/* 底部品牌宣言与核心能力标签 */}
+          <div className="relative z-10 space-y-6 max-w-xl">
+            <div className="space-y-3">
+              <div className="text-xs font-semibold tracking-[0.25em] text-[#E6C596] uppercase">
+                OMNICHANNEL BESPOKE ENGINE
+              </div>
+              <h1 className="text-4xl font-light leading-tight tracking-tight">
+                少即是多<br />
+                <span className="font-bold">一站式掌控全端极简美学</span>
+              </h1>
+              <p className="text-sm text-white/80 leading-7">
+                统一管理品牌官网、H5、微信小程序、微信公众号与移动端 App。支持官网可视化装修换肤、商品全量自定义、预约量尺 CRM、可开关多通道收款与 RBAC 双重安全审计。
+              </p>
             </div>
-            <div className={`py-2 rounded-lg font-semibold ${loginStep === 2 ? 'bg-[#9E784B] text-white' : 'bg-[#F2EFE9] text-[#555]'}`}>
-              2. 二次安全认证 (2FA)
+            <div className="flex flex-wrap gap-2.5 text-xs">
+              <span className="px-3.5 py-1.5 rounded-full bg-white/12 backdrop-blur border border-white/20">✓ 密码 + 2FA 二次安全认证</span>
+              <span className="px-3.5 py-1.5 rounded-full bg-white/12 backdrop-blur border border-white/20">✓ 全站访问与转化实时监控</span>
+              <span className="px-3.5 py-1.5 rounded-full bg-white/12 backdrop-blur border border-white/20">✓ 官网可视化排版与换肤</span>
+            </div>
+            <div className="pt-4 border-t border-white/15 text-xs text-white/60 flex items-center justify-between">
+              <span>© 2026 Aikstar 极简家具 版权所有</span>
+              <span>Admin Console v1.0.0</span>
             </div>
           </div>
+        </div>
 
-          {loginStep === 1 ? (
-            <form onSubmit={handleLoginStep1} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#222] mb-1">管理员账号</label>
-                <input
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC2] text-sm"
-                  placeholder="admin"
-                />
+        {/* 右侧：清晰高对比登录工作区 */}
+        <div className="lg:col-span-5 flex flex-col justify-between p-8 sm:p-12 lg:p-16 bg-[#FAF9F6]">
+          <div className="flex items-center justify-between">
+            <div className="lg:hidden font-bold tracking-[0.2em] text-base">AIKSTAR ADMIN</div>
+            <div className="hidden lg:block text-xs text-[#666666]">安全访问验证 · TLS / Token 保护</div>
+            <a href="/" className="text-xs font-medium text-[#9E784B] hover:underline">
+              返回品牌官网 →
+            </a>
+          </div>
+
+          <div className="w-full max-w-md mx-auto my-auto py-8 space-y-7">
+            <div className="space-y-2">
+              <h2 className="text-2xl font-bold text-[#111111]">欢迎登录管理后台</h2>
+              <p className="text-sm text-[#555555]">请依次完成管理员密码验证与 6 位二次安全认证</p>
+            </div>
+
+            {/* 清晰步骤指示条 */}
+            <div className="flex items-center gap-3 text-sm">
+              <div className={`flex-1 py-2.5 px-3 rounded-xl text-center font-semibold border transition ${
+                loginStep === 1
+                  ? 'bg-[#111111] text-white border-[#111111] shadow-sm'
+                  : 'bg-white text-[#555555] border-[#E5E0D6]'
+              }`}>
+                ① 账号密码校验
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#222] mb-1">登录密码</label>
-                <input
-                  required
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC2] text-sm"
-                  placeholder="请输入管理员密码（初始：Aikstar@2026）"
-                />
+              <span className="text-[#B8956A] font-bold">→</span>
+              <div className={`flex-1 py-2.5 px-3 rounded-xl text-center font-semibold border transition ${
+                loginStep === 2
+                  ? 'bg-[#9E784B] text-white border-[#9E784B] shadow-sm'
+                  : 'bg-white text-[#555555] border-[#E5E0D6]'
+              }`}>
+                ② 二次认证 (2FA)
               </div>
-              {authMsg && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs">{authMsg}</div>}
-              <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white text-sm font-semibold hover:opacity-90 cursor-pointer">
-                下一步：获取二次认证码 →
-              </button>
-              <div className="text-center text-xs text-[#666]">
-                默认初始账号：<span className="font-mono font-semibold">admin</span> / 初始密码：<span className="font-mono font-semibold">Aikstar@2026</span>
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={handleVerify2FA} className="space-y-4">
-              <div className="p-3 rounded-xl bg-[#FAF5EE] border border-[#E6D5BC] text-xs text-[#7A5930] space-y-1">
-                <div className="font-semibold">二次安全认证已触发</div>
-                <div>{demoCodeHint}</div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-[#222] mb-1">6 位二次认证验证码</label>
-                <input
-                  required
-                  value={code2FA}
-                  onChange={(e) => setCode2FA(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC2] text-sm font-mono tracking-widest"
-                  placeholder="输入 6 位动态安全码"
-                />
-              </div>
-              {authMsg && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs">{authMsg}</div>}
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setLoginStep(1)} className="px-4 py-3 rounded-full border border-[#CCC] text-sm cursor-pointer">
-                  返回
+            </div>
+
+            {loginStep === 1 ? (
+              <form onSubmit={handleLoginStep1} className="space-y-5 bg-white p-7 rounded-2xl border border-[#E5E0D6] shadow-sm">
+                <div>
+                  <label className="block text-sm font-semibold text-[#111111] mb-2">管理员账号</label>
+                  <input
+                    required
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full px-4 py-3 rounded-xl border border-[#D4CFC6] text-sm text-[#111111] bg-[#FDFCFB] focus:outline-none focus:border-[#9E784B] focus:bg-white transition"
+                    placeholder="请输入管理员账号"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-[#111111] mb-2">登录密码</label>
+                  <div className="relative">
+                    <input
+                      required
+                      type={showPwd ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full px-4 py-3 pr-16 rounded-xl border border-[#D4CFC6] text-sm text-[#111111] bg-[#FDFCFB] focus:outline-none focus:border-[#9E784B] focus:bg-white transition"
+                      placeholder="请输入管理员登录密码"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPwd(!showPwd)}
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-[#666666] hover:text-[#111111] cursor-pointer"
+                    >
+                      {showPwd ? '隐藏' : '显示'}
+                    </button>
+                  </div>
+                </div>
+
+                {authMsg && (
+                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                    {authMsg}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-3.5 rounded-xl bg-[#111111] text-white text-sm font-semibold hover:opacity-90 transition shadow-md cursor-pointer"
+                >
+                  下一步：获取二次安全认证码 →
                 </button>
-                <button type="submit" className="flex-1 py-3 rounded-full bg-[#9E784B] text-white text-sm font-semibold hover:opacity-90 cursor-pointer">
-                  验证并安全进入后台
-                </button>
-              </div>
-            </form>
-          )}
+              </form>
+            ) : (
+              <form onSubmit={handleVerify2FA} className="space-y-5 bg-white p-7 rounded-2xl border border-[#E5E0D6] shadow-sm">
+                <div className="p-4 rounded-xl bg-[#FAF5EE] border border-[#E6D5BC] text-xs text-[#6B4E2A] space-y-1.5">
+                  <div className="font-bold text-sm text-[#523A1C]">二次安全认证已触发</div>
+                  <div className="leading-relaxed">{demoCodeHint}</div>
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-[#111111] mb-2">6 位二次认证安全码</label>
+                  <input
+                    required
+                    autoFocus
+                    value={code2FA}
+                    onChange={(e) => setCode2FA(e.target.value)}
+                    className="w-full px-4 py-3 rounded-xl border border-[#D4CFC6] text-base font-mono tracking-[0.35em] text-center text-[#111111] bg-[#FDFCFB] focus:outline-none focus:border-[#9E784B] focus:bg-white"
+                    placeholder="000000"
+                    maxLength={6}
+                  />
+                </div>
+                {authMsg && (
+                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                    {authMsg}
+                  </div>
+                )}
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginStep(1);
+                      setAuthMsg('');
+                    }}
+                    className="px-5 py-3.5 rounded-xl border border-[#D4CFC6] text-sm font-medium text-[#333333] hover:bg-[#F6F5F2] cursor-pointer"
+                  >
+                    返回上一步
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-3.5 rounded-xl bg-[#9E784B] text-white text-sm font-semibold hover:opacity-90 shadow-md cursor-pointer"
+                  >
+                    验证并进入中台
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+
+          <div className="text-center text-xs text-[#777777]">
+            所有管理操作均受 RBAC 权限控制与安全审计日志全程记录
+          </div>
         </div>
       </div>
     );
