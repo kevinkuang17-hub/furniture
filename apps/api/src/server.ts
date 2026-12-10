@@ -145,7 +145,24 @@ const runtimeSettings = {
     requireCaptcha: true,
     huaweiAppKey: process.env.HUAWEI_SMS_APP_KEY || '',
     thirdPartyEndpoint: process.env.THIRD_PARTY_SMS_ENDPOINT || ''
-  } as SmsConfig
+  } as SmsConfig,
+  layoutConfig: {
+    themePreset: 'minimal_white' as 'minimal_white' | 'italian_dark' | 'cream_warm' | 'morandi_grey',
+    heroBadge: '2026 意式极简 · 全屋高端定制美学',
+    heroTitleLine1: '少即是多',
+    heroTitleLine2: '极简全屋 · 高端定制',
+    heroDesc: '严选奥地利爱格板、意大利可丽芙与头层纳帕牛皮，全系执行国家 ENF 级环保标准（GB/T 39600-2021）。支持高清多图与实拍视频验质、在线多样化高定选配及 72 小时免费出 3D 全屋效果图。',
+    heroImage: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1600&q=85',
+    enableAiAssistant: true,
+    sections: [
+      { id: 'hero', name: '首屏沉浸式视觉 Hero', visible: true },
+      { id: 'service_bar', name: '4 步整家高定服务条', visible: true },
+      { id: 'products', name: '极简家具产品画廊', visible: true },
+      { id: 'exhibition', name: '产品展览馆（数字展厅+展会）', visible: true },
+      { id: 'designers', name: '首席高定设计师天团', visible: true },
+      { id: 'partners', name: '全球供应链合作伙伴与招商', visible: true }
+    ]
+  }
 };
 
 const distributions = [
@@ -289,6 +306,7 @@ app.get('/api/bootstrap', (_req, res) => {
   res.json({
     domainConfig: runtimeSettings.domainConfig,
     brandInfo: runtimeSettings.brandInfo,
+    layoutConfig: runtimeSettings.layoutConfig,
     paymentSwitch: {
       enableOnlinePayment: runtimeSettings.paymentConfig.enableOnlinePayment,
       enableMiniappPayment: runtimeSettings.paymentConfig.enableMiniappPayment,
@@ -535,6 +553,57 @@ app.get('/api/distributions/:platform/download', (req, res) => {
   return res.send(manifestContent);
 });
 
+// ==================== 3.5 AI 智能化选品与家居知识顾问接口 ====================
+app.post('/api/ai/recommend', (req, res) => {
+  const query = String(req.body?.query || '').trim();
+  const qLower = query.toLowerCase();
+
+  let reply = '为您从 Aikstar 极简产品库中智能匹配了以下高定精选方案，点击任意商品可直接进入在线定制选配：';
+  let matched = [...PRESET_PRODUCTS];
+
+  if (qLower.includes('猫') || qLower.includes('宠物') || qLower.includes('耐抓')) {
+    reply = '养宠家庭首推「纳米防猫抓科技布」（10万+转耐磨测试）或意式厚实马鞍皮/油蜡皮，不易勾丝且湿布一擦即净。为您智能推荐以下极简沙发：';
+    matched = PRESET_PRODUCTS.filter((p) => p.categoryName.includes('沙发'));
+  } else if (qLower.includes('环保') || qLower.includes('甲醛') || qLower.includes('国标') || qLower.includes('板材')) {
+    reply = 'Aikstar 全屋定制全系严守国家 GB/T 39600-2021 ENF 顶级环保标准（甲醛释放量 ≤ 0.025mg/m³），并符合 GB 18584-2024。可选奥地利爱格板 EGGER、意大利可丽芙与万华无醛禾香板。推荐查看以下全屋高定款：';
+    matched = PRESET_PRODUCTS.filter((p) => p.spaceCode === 'whole_house');
+  } else if (qLower.includes('衣柜') || qLower.includes('衣帽间') || qLower.includes('全屋')) {
+    reply = '全屋一门到顶免拉手衣柜与极窄铝框玻璃衣帽间支持按投影面积透明核价，标配百隆/海蒂诗阻尼五金与 2700K 智能感应灯带：';
+    matched = PRESET_PRODUCTS.filter((p) => p.spaceCode === 'whole_house');
+  } else if (qLower.includes('床') || qLower.includes('卧室')) {
+    reply = '为您精选意式悬浮软包床、侘寂纯实木床与零压护脊床垫，支持尺寸与头层牛皮颜色高定：';
+    matched = PRESET_PRODUCTS.filter((p) => p.spaceCode === 'bedroom');
+  } else if (qLower.includes('餐桌') || qLower.includes('餐厅') || qLower.includes('岩板')) {
+    reply = '餐厅推荐 12mm 意大利进口德赛斯岩板餐桌（耐 1200°C 高温耐刮）或北美黑胡桃实木悬浮大板桌：';
+    matched = PRESET_PRODUCTS.filter((p) => p.spaceCode === 'dining');
+  } else if (qLower.includes('奶油')) {
+    reply = '为您筛选最受欢迎的「法式奶油极简」系单品与整屋方案：';
+    matched = PRESET_PRODUCTS.filter((p) => p.styleCode === 'cream_minimal');
+  } else if (qLower.includes('套餐') || qLower.includes('预算') || qLower.includes('大平层')) {
+    reply = '我们提供两室两厅 16 件套（¥19,800 起）与 160㎡ 大平层成品+高定整案（¥48,800 起），均支持单件微调与免费出 3D 效果图：';
+    matched = PRESET_PRODUCTS.filter((p) => p.mode === 'package' || p.isFeatured);
+  } else if (query) {
+    const kwMatched = PRESET_PRODUCTS.filter(
+      (p) => p.title.toLowerCase().includes(qLower) || p.subtitle.toLowerCase().includes(qLower) || p.spaceName.includes(query) || p.styleName.includes(query)
+    );
+    if (kwMatched.length > 0) matched = kwMatched;
+  }
+
+  res.json({
+    ok: true,
+    reply,
+    recommendations: matched.slice(0, 3).map((p) => ({
+      id: p.id,
+      title: p.title,
+      spaceName: p.spaceName,
+      styleName: p.styleName,
+      basePrice: p.basePrice,
+      priceUnit: p.priceUnit,
+      coverImage: p.coverImage
+    }))
+  });
+});
+
 // ==================== 4. 管理后台认证接口（密码校验 + 2FA 二次认证） ====================
 app.post('/api/admin/auth/login-step1', async (req, res) => {
   const { username, password } = req.body || {};
@@ -669,14 +738,81 @@ app.patch('/api/admin/orders/:orderNo', requireAdminAuth, (req, res) => {
   res.json({ ok: true, order });
 });
 
-// 编辑预设商品价格
+// 商品全量可视化 CRUD（新增 / 完整编辑 / 删除）
+app.post('/api/admin/products', requireAdminAuth, (req, res) => {
+  const b = req.body || {};
+  if (!b.title || !b.basePrice) return res.status(400).json({ ok: false, message: '请填写商品名称与基准价' });
+  const nextId = PRESET_PRODUCTS.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+  const newProd = {
+    id: nextId,
+    skuCode: b.skuCode || `AK-CU-${String(nextId).padStart(3, '0')}`,
+    slug: b.slug || `custom-product-${nextId}`,
+    title: String(b.title),
+    subtitle: String(b.subtitle || '意式极简高端定制款 · 支持多尺寸与环保材质选配'),
+    spaceCode: b.spaceCode || 'living',
+    spaceName: b.spaceName || '客厅空间',
+    styleCode: b.styleCode || 'italian_minimal',
+    styleName: b.styleName || '意式极简',
+    categoryName: b.categoryName || '极简家具',
+    mode: b.mode || 'customizable',
+    basePrice: Number(b.basePrice),
+    priceUnit: b.priceUnit || '套',
+    depositRate: 0.3,
+    coverImage: b.coverImage || 'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1200&q=85',
+    galleryImages: Array.isArray(b.galleryImages) && b.galleryImages.length > 0 ? b.galleryImages : [b.coverImage || 'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1200&q=85'],
+    videos: [{ url: b.videoUrl || 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4', poster: b.coverImage || '', title: '实拍展示视频', duration: '00:40' }],
+    specs: { '工艺标准': 'Aikstar 极简高定工艺', '质保': '3 年质保' },
+    standards: ['GB/T 39600-2021 ENF 环保标准', 'GB 18584-2024 有害物质限量达标'],
+    bespokeDimensions: [{ label: '标准定制规格', delta: 0 }, { label: '加大高定规格', delta: 1800 }],
+    isFeatured: Boolean(b.isFeatured),
+    shareCount: 0,
+    viewCount: 1
+  };
+  PRESET_PRODUCTS.unshift(newProd as any);
+  addAudit((req as any).adminUser.username, 'CREATE_PRODUCT', `新增商品 ${newProd.skuCode} (${newProd.title})`);
+  res.json({ ok: true, product: newProd, message: '新商品已发布并实时同步至全端' });
+});
+
 app.patch('/api/admin/products/:id', requireAdminAuth, (req, res) => {
   const p = PRESET_PRODUCTS.find((item) => item.id === Number(req.params.id));
   if (!p) return res.status(404).json({ ok: false, message: '商品不存在' });
-  if (req.body.basePrice !== undefined) p.basePrice = Number(req.body.basePrice);
-  if (req.body.title) p.title = String(req.body.title);
-  addAudit((req as any).adminUser.username, 'UPDATE_PRODUCT', `更新商品 ${p.skuCode} (${p.title}) 基准价 ¥${p.basePrice}`);
-  res.json({ ok: true, product: p });
+  const b = req.body || {};
+  if (b.title) p.title = String(b.title);
+  if (b.subtitle !== undefined) p.subtitle = String(b.subtitle);
+  if (b.basePrice !== undefined) p.basePrice = Number(b.basePrice);
+  if (b.priceUnit) p.priceUnit = String(b.priceUnit);
+  if (b.spaceCode) p.spaceCode = b.spaceCode;
+  if (b.spaceName) p.spaceName = String(b.spaceName);
+  if (b.styleCode) p.styleCode = b.styleCode;
+  if (b.styleName) p.styleName = String(b.styleName);
+  if (b.coverImage) {
+    p.coverImage = String(b.coverImage);
+    if (!p.galleryImages.includes(p.coverImage)) p.galleryImages.unshift(p.coverImage);
+  }
+  if (b.isFeatured !== undefined) p.isFeatured = Boolean(b.isFeatured);
+  addAudit((req as any).adminUser.username, 'UPDATE_PRODUCT', `更新商品 ${p.skuCode} (${p.title}) ¥${p.basePrice}`);
+  res.json({ ok: true, product: p, message: '商品信息已更新并实时同步全端' });
+});
+
+app.delete('/api/admin/products/:id', requireAdminAuth, (req, res) => {
+  const idx = PRESET_PRODUCTS.findIndex((item) => item.id === Number(req.params.id));
+  if (idx === -1) return res.status(404).json({ ok: false, message: '商品不存在' });
+  const [removed] = PRESET_PRODUCTS.splice(idx, 1);
+  addAudit((req as any).adminUser.username, 'DELETE_PRODUCT', `删除商品 ${removed.skuCode} (${removed.title})`);
+  res.json({ ok: true, message: '商品已删除' });
+});
+
+// 官网可视化排版与主题皮肤保存
+app.put('/api/admin/layout', requireAdminAuth, (req, res) => {
+  if (req.body) {
+    Object.assign(runtimeSettings.layoutConfig, req.body);
+  }
+  addAudit(
+    (req as any).adminUser.username,
+    'UPDATE_PAGE_LAYOUT',
+    `主题:${runtimeSettings.layoutConfig.themePreset} | 楼层顺序:${runtimeSettings.layoutConfig.sections.map((s) => s.id).join('>')}`
+  );
+  res.json({ ok: true, layoutConfig: runtimeSettings.layoutConfig, message: '官网可视化排版与主题皮肤已实时生效' });
 });
 
 // 在线编辑用户协议 / 隐私政策 / 家具定制国标协议

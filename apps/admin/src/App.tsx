@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-type Tab = 'bi' | 'leads' | 'orders' | 'products' | 'distribution' | 'legal_brand' | 'payment_sms' | 'security';
+type Tab = 'bi' | 'layout' | 'products' | 'leads' | 'orders' | 'distribution' | 'legal_brand' | 'payment_sms' | 'security';
 
 export default function App() {
   // 登录与 2FA 状态
@@ -26,6 +26,22 @@ export default function App() {
   const [smsCfg, setSmsCfg] = useState<any>({ activeProvider: 'huawei', signature: 'Aikstar极简家具' });
   const [legalDocs, setLegalDocs] = useState<any>({});
   const [activeLegalKey, setActiveLegalKey] = useState<'user_agreement' | 'privacy_policy' | 'custom_service_terms'>('user_agreement');
+
+  // 官网可视化装修配置
+  const [layoutCfg, setLayoutCfg] = useState<any>({
+    themePreset: 'minimal_white',
+    heroBadge: '',
+    heroTitleLine1: '',
+    heroTitleLine2: '',
+    heroDesc: '',
+    heroImage: '',
+    enableAiAssistant: true,
+    sections: []
+  });
+
+  // 商品可视化编辑/新建弹窗
+  const [prodModalOpen, setProdModalOpen] = useState(false);
+  const [editingProd, setEditingProd] = useState<any>(null);
 
   // 修改密码/2FA手机表单
   const [secForm, setSecForm] = useState({ oldPassword: '', newPassword: '', adminPhone: '' });
@@ -60,6 +76,7 @@ export default function App() {
     setPayCfg(json.settings?.paymentConfig || { enableOnlinePayment: false, channels: [] });
     setSmsCfg(json.settings?.smsConfig || {});
     setLegalDocs(json.legalDocuments || {});
+    if (json.settings?.layoutConfig) setLayoutCfg(json.settings.layoutConfig);
   }
 
   useEffect(() => {
@@ -181,6 +198,71 @@ export default function App() {
     loadDashboard();
   }
 
+  // 官网可视化楼层移动与保存
+  function moveSection(index: number, delta: number) {
+    const next = [...(layoutCfg.sections || [])];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    setLayoutCfg({ ...layoutCfg, sections: next });
+  }
+
+  async function saveLayoutConfig() {
+    const res = await fetch('/api/admin/layout', {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify(layoutCfg)
+    });
+    const json = await res.json();
+    showToast(json.message || '官网可视化排版已保存');
+    loadDashboard();
+  }
+
+  // 商品新增 / 编辑 / 删除
+  function openNewProductModal() {
+    setEditingProd({
+      title: '',
+      subtitle: '意式极简高端定制款 · 支持多尺寸与环保材质选配',
+      spaceCode: 'living',
+      spaceName: '客厅空间',
+      styleCode: 'italian_minimal',
+      styleName: '意式极简',
+      basePrice: 8800,
+      priceUnit: '套',
+      coverImage: 'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1200&q=85',
+      isFeatured: true
+    });
+    setProdModalOpen(true);
+  }
+
+  async function handleSaveProduct(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingProd) return;
+    const isEdit = Boolean(editingProd.id);
+    const url = isEdit ? `/api/admin/products/${editingProd.id}` : '/api/admin/products';
+    const res = await fetch(url, {
+      method: isEdit ? 'PATCH' : 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify(editingProd)
+    });
+    const json = await res.json();
+    showToast(json.message || '商品已保存');
+    setProdModalOpen(false);
+    setEditingProd(null);
+    loadDashboard();
+  }
+
+  async function handleDeleteProduct(id: number, title: string) {
+    if (!window.confirm(`确认删除商品「${title}」吗？`)) return;
+    const res = await fetch(`/api/admin/products/${id}`, {
+      method: 'DELETE',
+      headers: authHeaders()
+    });
+    const json = await res.json();
+    showToast(json.message || '已删除');
+    loadDashboard();
+  }
+
   // ==================== 登录 + 二次认证（2FA）保护页 ====================
   if (!token) {
     return (
@@ -278,9 +360,10 @@ export default function App() {
         <nav className="mt-5 space-y-1 text-sm flex-1">
           {[
             { id: 'bi', label: 'BI 驾驶舱与访问日志' },
+            { id: 'layout', label: '官网可视化装修与换肤' },
+            { id: 'products', label: '极简商品自定义管理' },
             { id: 'leads', label: '预约量尺与高定线索 CRM' },
             { id: 'orders', label: '在线订单与交付管理' },
-            { id: 'products', label: '24 款极简商品库' },
             { id: 'distribution', label: '全端应用与分发下载' },
             { id: 'legal_brand', label: '版权 / 隐私 / 协议管理' },
             { id: 'payment_sms', label: '收款开关 / 短信 / 域名' },
@@ -536,10 +619,125 @@ export default function App() {
           </div>
         )}
 
-        {/* 4. 24 款极简商品库管理 */}
+        {/* 1.5 官网可视化装修、楼层编排与个性化主题换肤 */}
+        {tab === 'layout' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-6 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-5">
+              <div>
+                <h2 className="text-sm font-bold">1. 个性化品牌视觉主题（一键全站换肤）</h2>
+                <p className="text-xs text-[#666] mt-0.5">切换并保存后，官网首页实时切换对应大厂级美学色系</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                {[
+                  { id: 'minimal_white', name: '极简暖白画廊（默认）', swatch: ['#FFFFFF', '#F6F5F2', '#9E784B'] },
+                  { id: 'italian_dark', name: '意式暗黑高定奢感', swatch: ['#141414', '#22201E', '#C8A274'] },
+                  { id: 'cream_warm', name: '法式奶油温暖治愈', swatch: ['#FBF8F3', '#F2E9DD', '#A67C52'] },
+                  { id: 'morandi_grey', name: '静谧莫兰迪灰绿', swatch: ['#F4F5F3', '#E6E9E4', '#5C6658'] }
+                ].map((th) => (
+                  <button
+                    key={th.id}
+                    type="button"
+                    onClick={() => setLayoutCfg({ ...layoutCfg, themePreset: th.id })}
+                    className={`p-3.5 rounded-xl border text-left space-y-2 cursor-pointer ${
+                      layoutCfg.themePreset === th.id ? 'border-[#111111] ring-2 ring-[#9E784B] bg-[#FAF9F6]' : 'border-[#E5E0D6]'
+                    }`}
+                  >
+                    <div className="font-semibold">{th.name}</div>
+                    <div className="flex gap-1.5">
+                      {th.swatch.map((hex) => (
+                        <span key={hex} className="w-6 h-4 rounded border border-black/10" style={{ background: hex }} />
+                      ))}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="pt-3 border-t border-[#EFECE7] space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold">2. 官网楼层可视化排序与显隐控制</h2>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(layoutCfg.enableAiAssistant)}
+                      onChange={(e) => setLayoutCfg({ ...layoutCfg, enableAiAssistant: e.target.checked })}
+                    />
+                    <span>开启前台 AI 选品顾问</span>
+                  </label>
+                </div>
+                <div className="space-y-2">
+                  {(layoutCfg.sections || []).map((sec: any, idx: number) => (
+                    <div key={sec.id} className="p-3 rounded-xl bg-[#FAF9F6] border border-[#EAE5DC] flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-5 h-5 rounded-full bg-[#111111] text-white flex items-center justify-center text-[11px] font-bold">{idx + 1}</span>
+                        <span className="font-semibold">{sec.name}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={() => moveSection(idx, -1)} className="px-2 py-1 rounded border bg-white cursor-pointer">↑ 上移</button>
+                        <button type="button" onClick={() => moveSection(idx, 1)} className="px-2 py-1 rounded border bg-white cursor-pointer">↓ 下移</button>
+                        <label className="flex items-center gap-1 cursor-pointer ml-1">
+                          <input
+                            type="checkbox"
+                            checked={sec.visible}
+                            onChange={(e) => {
+                              const next = [...layoutCfg.sections];
+                              next[idx] = { ...sec, visible: e.target.checked };
+                              setLayoutCfg({ ...layoutCfg, sections: next });
+                            }}
+                          />
+                          <span>显示</span>
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-6 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+              <h2 className="text-sm font-bold">3. 首屏 Hero 视觉与文案自定义</h2>
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block text-[#555] mb-1">顶部徽标文案</label>
+                  <input value={layoutCfg.heroBadge || ''} onChange={(e) => setLayoutCfg({ ...layoutCfg, heroBadge: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[#555] mb-1">主标题第一行</label>
+                    <input value={layoutCfg.heroTitleLine1 || ''} onChange={(e) => setLayoutCfg({ ...layoutCfg, heroTitleLine1: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                  </div>
+                  <div>
+                    <label className="block text-[#555] mb-1">主标题第二行（加粗重点）</label>
+                    <input value={layoutCfg.heroTitleLine2 || ''} onChange={(e) => setLayoutCfg({ ...layoutCfg, heroTitleLine2: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[#555] mb-1">品牌介绍副标题</label>
+                  <textarea rows={3} value={layoutCfg.heroDesc || ''} onChange={(e) => setLayoutCfg({ ...layoutCfg, heroDesc: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                </div>
+                <div>
+                  <label className="block text-[#555] mb-1">首屏高清实景主图 URL（支持华为云 OBS / 自定义图链）</label>
+                  <input value={layoutCfg.heroImage || ''} onChange={(e) => setLayoutCfg({ ...layoutCfg, heroImage: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD] font-mono" />
+                </div>
+                {layoutCfg.heroImage && (
+                  <img src={layoutCfg.heroImage} alt="Hero 预览" className="w-full h-44 object-cover rounded-xl border border-[#E5E0D6]" />
+                )}
+              </div>
+              <button type="button" onClick={saveLayoutConfig} className="w-full py-3 rounded-full bg-[#111111] text-white text-sm font-semibold hover:opacity-90 cursor-pointer">
+                保存并实时发布官网排版与主题
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 4. 极简商品全量可视化自定义管理 */}
         {tab === 'products' && (
           <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
-            <h2 className="text-sm font-bold">24 款预设极简家具商品库（真实高清实拍图 · 浏览与分享数据）</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold">极简家具商品库自定义管理（共 {data?.products?.length || 0} 款 · 支持新增/改图/改价/删除）</h2>
+              <button type="button" onClick={openNewProductModal} className="px-4 py-2 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
+                + 新增自定义极简商品
+              </button>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="border-b border-[#EFECE7] text-[#555]">
@@ -548,8 +746,8 @@ export default function App() {
                     <th className="py-2">SKU / 名称</th>
                     <th className="py-2">空间 / 极简风格</th>
                     <th className="py-2">基准价</th>
-                    <th className="py-2">浏览量</th>
-                    <th className="py-2">一键分享数</th>
+                    <th className="py-2">浏览 / 分享</th>
+                    <th className="py-2 text-right">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F4F1EB]">
@@ -562,8 +760,26 @@ export default function App() {
                       </td>
                       <td className="py-2">{p.spaceName} · {p.styleName}</td>
                       <td className="py-2 font-bold">¥{p.basePrice.toLocaleString()}/{p.priceUnit}</td>
-                      <td className="py-2">{p.viewCount.toLocaleString()}</td>
-                      <td className="py-2 text-[#9E784B] font-semibold">{p.shareCount}</td>
+                      <td className="py-2">{p.viewCount.toLocaleString()} / <span className="text-[#9E784B] font-semibold">{p.shareCount}</span></td>
+                      <td className="py-2 text-right space-x-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingProd({ ...p });
+                            setProdModalOpen(true);
+                          }}
+                          className="px-2.5 py-1 rounded border border-[#CCC] hover:border-[#111] cursor-pointer"
+                        >
+                          编辑
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteProduct(p.id, p.title)}
+                          className="px-2.5 py-1 rounded border border-red-200 text-red-600 hover:bg-red-50 cursor-pointer"
+                        >
+                          删除
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -810,6 +1026,67 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* 商品新增 / 编辑可视化弹窗 */}
+      {prodModalOpen && editingProd && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <form onSubmit={handleSaveProduct} className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">{editingProd.id ? '编辑极简家具商品' : '新增自定义极简家具'}</h3>
+              <button type="button" onClick={() => setProdModalOpen(false)} className="text-[#555] cursor-pointer">✕</button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[#555] mb-1">商品名称 *</label>
+                <input required value={editingProd.title || ''} onChange={(e) => setEditingProd({ ...editingProd, title: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+              </div>
+              <div>
+                <label className="block text-[#555] mb-1">核心卖点副标题</label>
+                <input value={editingProd.subtitle || ''} onChange={(e) => setEditingProd({ ...editingProd, subtitle: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[#555] mb-1">基准价 (¥) *</label>
+                  <input required type="number" value={editingProd.basePrice || 0} onChange={(e) => setEditingProd({ ...editingProd, basePrice: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                </div>
+                <div>
+                  <label className="block text-[#555] mb-1">计价单位</label>
+                  <input value={editingProd.priceUnit || '套'} onChange={(e) => setEditingProd({ ...editingProd, priceUnit: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                </div>
+                <div>
+                  <label className="block text-[#555] mb-1">所属空间</label>
+                  <select
+                    value={editingProd.spaceCode || 'living'}
+                    onChange={(e) => {
+                      const map: Record<string, string> = { living: '客厅空间', whole_house: '全屋定制', bedroom: '卧室空间', dining: '餐厅空间', study: '书房空间', entryway: '玄关与阳台' };
+                      setEditingProd({ ...editingProd, spaceCode: e.target.value, spaceName: map[e.target.value] || '客厅空间' });
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-[#DDD]"
+                  >
+                    <option value="living">客厅空间</option>
+                    <option value="whole_house">全屋定制</option>
+                    <option value="bedroom">卧室空间</option>
+                    <option value="dining">餐厅空间</option>
+                    <option value="study">书房空间</option>
+                    <option value="entryway">玄关与阳台</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[#555] mb-1">主图高清实拍 URL</label>
+                <input value={editingProd.coverImage || ''} onChange={(e) => setEditingProd({ ...editingProd, coverImage: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD] font-mono" />
+              </div>
+              {editingProd.coverImage && (
+                <img src={editingProd.coverImage} alt="预览" className="w-full h-36 object-cover rounded-xl border" />
+              )}
+            </div>
+            <div className="flex gap-2 pt-2">
+              <button type="button" onClick={() => setProdModalOpen(false)} className="px-4 py-2.5 rounded-full border text-xs cursor-pointer">取消</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">保存并同步全端</button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
