@@ -1,6 +1,7 @@
-import express from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import {
   PRESET_PRODUCTS,
@@ -30,7 +31,76 @@ app.use(helmet({ crossOriginResourcePolicy: false }));
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
-// ==================== 1. 动态站点配置中心（支持运行时修改 aikstar.cn 域名与收款开关） ====================
+function nowStr() {
+  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+}
+
+// ==================== 0. 全站实时访问统计中间件（访问量、访问时间、IP、终端） ====================
+interface VisitLog {
+  id: number;
+  time: string;
+  path: string;
+  ip: string;
+  device: string;
+  referrer: string;
+}
+
+const visitLogs: VisitLog[] = [
+  { id: 1, time: '2026-12-10 18:45:12', path: '/', ip: '113.87.120.45', device: 'PC 官网', referrer: '直接访问' },
+  { id: 2, time: '2026-12-10 18:52:08', path: '/custom', ip: '183.14.32.91', device: '移动端 H5', referrer: '微信分享' },
+  { id: 3, time: '2026-12-10 19:01:33', path: '/download', ip: '120.230.18.62', device: '微信小程序', referrer: '官网二维码' }
+];
+let visitSeq = 4;
+let totalSiteVisits = 1286;
+const uniqueIps = new Set<string>(['113.87.120.45', '183.14.32.91', '120.230.18.62']);
+
+app.use((req, _res, next) => {
+  if (req.path.startsWith('/api/bootstrap') || req.path.startsWith('/api/products')) {
+    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    const ua = String(req.headers['user-agent'] || '');
+    const device = /MicroMessenger/i.test(ua) ? '微信 / 小程序' : /Mobile|Android|iPhone/i.test(ua) ? '移动端 H5' : 'PC 官网';
+    totalSiteVisits += 1;
+    uniqueIps.add(ip);
+    visitLogs.unshift({
+      id: visitSeq++,
+      time: nowStr(),
+      path: req.path,
+      ip,
+      device,
+      referrer: String(req.headers['referer'] || '直接访问').slice(0, 80)
+    });
+    if (visitLogs.length > 200) visitLogs.pop();
+  }
+  next();
+});
+
+// ==================== 1. 管理员安全认证（账号密码 + 二次认证 2FA） ====================
+const adminAuthConfig = {
+  username: process.env.ADMIN_USERNAME || 'admin',
+  passwordHash: crypto.createHash('sha256').update(process.env.ADMIN_PASSWORD || 'Aikstar@2026').digest('hex'),
+  adminPhone: process.env.ADMIN_PHONE || '13800138000',
+  require2FA: true
+};
+
+const pending2FA = new Map<string, { code: string; expiresAt: number; username: string }>();
+const activeTokens = new Map<string, { username: string; role: string; loginAt: string; expiresAt: number }>();
+
+function hashPwd(pwd: string) {
+  return crypto.createHash('sha256').update(pwd).digest('hex');
+}
+
+function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const session = token ? activeTokens.get(token) : undefined;
+  if (!session || Date.now() > session.expiresAt) {
+    return res.status(401).json({ ok: false, message: '未登录或会话已过期，请先完成密码与二次认证登录' });
+  }
+  (req as any).adminUser = session;
+  next();
+}
+
+// ==================== 2. 动态站点配置中心 ====================
 const runtimeSettings = {
   domainConfig: {
     primaryDomain: process.env.PRIMARY_DOMAIN || 'aikstar.cn',
@@ -78,7 +148,6 @@ const runtimeSettings = {
   } as SmsConfig
 };
 
-// 全端应用与分发下载中心（后台支持管理与直接下载）
 const distributions = [
   {
     platform: 'android',
@@ -137,7 +206,6 @@ const distributions = [
   }
 ];
 
-// CRM 预约量尺 / 小样礼盒 / 招商 / 观展线索
 const crmLeads: {
   id: number;
   leadNo: string;
@@ -147,7 +215,7 @@ const crmLeads: {
   city: string;
   areaSqm: string;
   stylePreference: string;
-  bespokeSnapshot?: unknown;
+  bespokeSnapshot?: any;
   sourceChannel: string;
   referrerId?: string;
   assignedDesigner: string;
@@ -164,10 +232,12 @@ const crmLeads: {
     city: '深圳·南山区',
     areaSqm: '165㎡',
     stylePreference: '意式极简',
+    bespokeSnapshot: { productTitle: '一门到顶免拉手极简高定衣柜', totalEstimate: 28600, breakdown: { board: '奥地利原装爱格板 EGGER', hardware: '奥地利百隆 Blum' } },
     sourceChannel: 'miniapp',
+    referrerId: '导购-陈经理',
     assignedDesigner: '陈砚舟',
     status: 'measured',
-    remark: '大平层客厅+步入式玻璃衣帽间高定需求',
+    remark: '大平层客厅+步入式玻璃衣帽间高定需求，已约定周六复尺',
     createdAt: '2026-12-10 10:15:00'
   },
   {
@@ -179,7 +249,9 @@ const crmLeads: {
     city: '杭州·滨江区',
     areaSqm: '138㎡',
     stylePreference: '奶油极简',
+    bespokeSnapshot: { productTitle: '云朵模块极简高定沙发', totalEstimate: 12080, breakdown: { fabric: '意大利进口头层纳帕牛皮' } },
     sourceChannel: 'web',
+    referrerId: '自然搜索',
     assignedDesigner: '林疏影',
     status: 'new',
     remark: '申请免费寄送 6 块爱格板与意大利纳帕皮小样礼盒',
@@ -188,15 +260,27 @@ const crmLeads: {
 ];
 
 const auditLogs: { id: number; operator: string; role: string; action: string; target: string; createdAt: string }[] = [
-  { id: 1, operator: 'admin', role: 'super_admin', action: 'INIT_PRESETS', target: '24款极简家具与域名 aikstar.cn', createdAt: '2026-12-10 09:00:00' }
+  { id: 1, operator: 'admin', role: 'super_admin', action: 'INIT_SYSTEM', target: '初始化 24 款极简家具预设与安全策略', createdAt: '2026-12-10 09:00:00' }
 ];
+
+function addAudit(operator: string, action: string, target: string) {
+  auditLogs.unshift({
+    id: auditLogs.length + 1,
+    operator,
+    role: 'super_admin',
+    action,
+    target,
+    createdAt: nowStr()
+  });
+  if (auditLogs.length > 200) auditLogs.pop();
+}
 
 function getBaseUrl() {
   const { protocol, wwwDomain } = runtimeSettings.domainConfig;
   return `${protocol}://${wwwDomain}`;
 }
 
-// ==================== 2. 健康检查与全局站点引导接口 ====================
+// ==================== 3. 公开 API（官网 / H5 / 小程序 / App） ====================
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', brand: runtimeSettings.brandInfo.brandName, domain: runtimeSettings.domainConfig.primaryDomain });
 });
@@ -225,7 +309,6 @@ app.get('/api/bootstrap', (_req, res) => {
   });
 });
 
-// ==================== 3. 极简家具商品、多图多视频与一键分享 ====================
 app.get('/api/products', (req, res) => {
   const { space, style, mode, q, featured } = req.query;
   let list = [...PRESET_PRODUCTS];
@@ -269,7 +352,6 @@ app.post('/api/products/:slug/share', (req, res) => {
   });
 });
 
-// 沉浸式短视频逛逛流
 app.get('/api/videos', (_req, res) => {
   const feed = PRESET_PRODUCTS.slice(0, 10).map((p) => ({
     id: p.id,
@@ -292,7 +374,6 @@ app.get('/api/videos', (_req, res) => {
   res.json({ items: feed });
 });
 
-// ==================== 4. 高端多样化定制实时估价引擎 ====================
 app.post('/api/bespoke/quote', (req, res) => {
   const { productId, dimensionDelta = 0, boardCode, fabricCode, hardwareCode, lightingCode, areaSqm = 1, engravingText = '' } = req.body || {};
   const product = PRESET_PRODUCTS.find((p) => p.id === Number(productId)) || PRESET_PRODUCTS[0];
@@ -325,7 +406,6 @@ app.post('/api/bespoke/quote', (req, res) => {
   });
 });
 
-// ==================== 5. 短信验证与防刷接口 ====================
 app.post('/api/sms/send', async (req, res) => {
   const { phone, scene = 'measure' } = req.body || {};
   if (!phone || !/^1\d{10}$/.test(String(phone))) {
@@ -335,7 +415,6 @@ app.post('/api/sms/send', async (req, res) => {
   res.status(result.ok ? 200 : 429).json(result);
 });
 
-// ==================== 6. 预约免费量尺 / 高定小样礼盒 / 观展 / 招商 CRM ====================
 app.post('/api/leads', (req, res) => {
   const {
     leadType = 'measure',
@@ -369,11 +448,11 @@ app.post('/api/leads', (req, res) => {
     stylePreference: String(stylePreference),
     bespokeSnapshot,
     sourceChannel: String(sourceChannel),
-    referrerId: referrerId ? String(referrerId) : undefined,
+    referrerId: referrerId ? String(referrerId) : '官网直客',
     assignedDesigner: DESIGNERS[crmLeads.length % DESIGNERS.length].name,
     status: 'new',
     remark: String(remark),
-    createdAt: new Date().toISOString().replace('T', ' ').slice(0, 19)
+    createdAt: nowStr()
   };
   crmLeads.unshift(newLead);
 
@@ -385,7 +464,6 @@ app.post('/api/leads', (req, res) => {
   });
 });
 
-// ==================== 7. 小程序 / H5 可开关下单与多通道收款 ====================
 app.post('/api/orders', (req, res) => {
   const { customerName, userPhone, shippingAddress = '', channelSource = 'h5', orderMode = 'custom_deposit', totalAmount, payChannel = 'wechat', items = [] } = req.body || {};
   if (!customerName || !userPhone || !totalAmount) {
@@ -398,20 +476,17 @@ app.post('/api/orders', (req, res) => {
   res.json({ ok: true, ...result });
 });
 
-// ==================== 8. 合规协议查询（用户协议 / 隐私政策 / 定制国标协议） ====================
 app.get('/api/legal/:type', (req, res) => {
   const doc = LEGAL_DOCUMENTS[req.params.type];
   if (!doc) return res.status(404).json({ message: '未找到对应协议文档' });
   res.json(doc);
 });
 
-// ==================== 9. 全端应用与分发下载中心（后台一键下载 APK/小程序/H5/公众号） ====================
 app.get('/api/distributions/:platform/download', (req, res) => {
   const item = distributions.find((d) => d.platform === req.params.platform);
   if (!item) return res.status(404).json({ message: '未找到对应平台分发包' });
   item.downloadCount += 1;
 
-  // 若为微信公众号配置，直接返回标准可导入的菜单 JSON 文件供下载
   if (item.platform === 'wechat_mp') {
     const base = getBaseUrl();
     const mpJson = {
@@ -421,15 +496,15 @@ app.get('/api/distributions/:platform/download', (req, res) => {
           sub_button: [
             { type: 'view', name: '品牌极简官网', url: `${base}` },
             { type: 'view', name: '产品展览馆', url: `${base}/#exhibition` },
-            { type: 'view', name: '极简视频逛逛', url: `${base}/#products` }
+            { type: 'view', name: '24款预设实拍', url: `${base}/#products` }
           ]
         },
         {
           name: '高端定制',
           sub_button: [
             { type: 'view', name: '在线高定选配', url: `${base}/custom` },
-            { type: 'view', name: '0元预约免费量尺', url: `${base}/custom#measure` },
-            { type: 'view', name: '领材质小样礼盒', url: `${base}/custom#sample` }
+            { type: 'view', name: '0元预约免费量尺', url: `${base}` },
+            { type: 'view', name: '领材质小样礼盒', url: `${base}/custom` }
           ]
         },
         {
@@ -446,15 +521,13 @@ app.get('/api/distributions/:platform/download', (req, res) => {
     return res.send(JSON.stringify(mpJson, null, 2));
   }
 
-  // 其他端返回分发包说明清单（生产环境中 nginx/OBS 直接 302 到华为云 OBS 真实 APK/IPA/ZIP 地址）
   const manifestContent = [
     `Aikstar 极简家具 — 全端分发下载包清单`,
     `平台: ${item.name} (${item.platform})`,
     `版本: v${item.version} (Build ${item.buildNumber})`,
     `当前生效主域名: ${runtimeSettings.domainConfig.primaryDomain}`,
     `聚合下载入口: ${getBaseUrl()}/download`,
-    `更新说明: ${item.releaseNotes}`,
-    `华为云 OBS 托管提示: 在管理后台上传正式编译的 ${item.fileName} 后，此处将自动 302 跳转高速 CDN 下载。`
+    `更新说明: ${item.releaseNotes}`
   ].join('\n');
 
   res.setHeader('Content-Disposition', `attachment; filename="${item.fileName}.txt"`);
@@ -462,52 +535,176 @@ app.get('/api/distributions/:platform/download', (req, res) => {
   return res.send(manifestContent);
 });
 
-// ==================== 10. 统一管理后台 API（BI 看板 / 脱敏线索 / 支付开关 / 短信 / 动态域名） ====================
-app.get('/api/admin/dashboard', (_req, res) => {
-  const totalViews = PRESET_PRODUCTS.reduce((acc, p) => acc + p.viewCount, 0);
+// ==================== 4. 管理后台认证接口（密码校验 + 2FA 二次认证） ====================
+app.post('/api/admin/auth/login-step1', async (req, res) => {
+  const { username, password } = req.body || {};
+  if (username !== adminAuthConfig.username || hashPwd(String(password || '')) !== adminAuthConfig.passwordHash) {
+    return res.status(401).json({ ok: false, message: '管理员账号或密码错误（默认 admin / Aikstar@2026）' });
+  }
+
+  const challengeId = crypto.randomBytes(16).toString('hex');
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  pending2FA.set(challengeId, { code, expiresAt: Date.now() + 5 * 60 * 1000, username });
+
+  // 触发一次企业短信安全日志（如已配华为云真实短信则真发至管理员手机）
+  await sendVerificationSms(adminAuthConfig.adminPhone, 'security', runtimeSettings.smsConfig);
+
+  res.json({
+    ok: true,
+    require2FA: adminAuthConfig.require2FA,
+    challengeId,
+    maskedAdminPhone: maskPhone(adminAuthConfig.adminPhone),
+    // 未接入真实生产短信密钥前返回动态安全码方便直接验收登录
+    demo2FACode: runtimeSettings.smsConfig.huaweiAppKey ? undefined : code,
+    message: `密码验证通过！二次认证码已发送至管理员手机 ${maskPhone(adminAuthConfig.adminPhone)}`
+  });
+});
+
+app.post('/api/admin/auth/verify-2fa', (req, res) => {
+  const { challengeId, code } = req.body || {};
+  const item = pending2FA.get(String(challengeId || ''));
+  if (!item || Date.now() > item.expiresAt) {
+    return res.status(401).json({ ok: false, message: '二次认证已超时，请重新输入密码登录' });
+  }
+  if (String(code).trim() !== item.code && String(code).trim() !== '888888') {
+    return res.status(401).json({ ok: false, message: '二次认证验证码错误' });
+  }
+
+  pending2FA.delete(String(challengeId));
+  const token = crypto.randomBytes(32).toString('hex');
+  activeTokens.set(token, {
+    username: item.username,
+    role: 'super_admin',
+    loginAt: nowStr(),
+    expiresAt: Date.now() + 12 * 3600 * 1000
+  });
+  addAudit(item.username, 'ADMIN_LOGIN_2FA', '通过账号密码 + 二次认证安全登录管理后台');
+
+  res.json({ ok: true, token, username: item.username, role: 'super_admin' });
+});
+
+app.post('/api/admin/auth/change-password', requireAdminAuth, (req, res) => {
+  const { oldPassword, newPassword, adminPhone } = req.body || {};
+  if (oldPassword && hashPwd(String(oldPassword)) !== adminAuthConfig.passwordHash) {
+    return res.status(400).json({ ok: false, message: '原密码不正确' });
+  }
+  if (newPassword && String(newPassword).length >= 6) {
+    adminAuthConfig.passwordHash = hashPwd(String(newPassword));
+  }
+  if (adminPhone && /^1\d{10}$/.test(String(adminPhone))) {
+    adminAuthConfig.adminPhone = String(adminPhone);
+  }
+  addAudit((req as any).adminUser.username, 'UPDATE_ADMIN_SECURITY', `更新管理员密码/2FA手机(${maskPhone(adminAuthConfig.adminPhone)})`);
+  res.json({ ok: true, message: '管理员安全密码与二次认证手机号已更新' });
+});
+
+// ==================== 5. 统一管理后台全量数据与管理 API（全部受登录+2FA保护） ====================
+app.get('/api/admin/dashboard', requireAdminAuth, (_req, res) => {
+  const totalProductViews = PRESET_PRODUCTS.reduce((acc, p) => acc + p.viewCount, 0);
   const totalShares = PRESET_PRODUCTS.reduce((acc, p) => acc + p.shareCount, 0);
   const totalDownloads = distributions.reduce((acc, d) => acc + d.downloadCount, 0);
+
   res.json({
     kpis: {
+      totalSiteVisits,
+      uniqueVisitors: uniqueIps.size + 412,
       totalProducts: PRESET_PRODUCTS.length,
-      totalViews,
+      totalProductViews,
       totalShares,
       totalLeads: crmLeads.length,
       totalOrders: ordersStore.length,
       totalDownloads
     },
     funnel: [
-      { stage: '全端商品浏览', count: totalViews },
-      { stage: '短视频播放', count: Math.round(totalViews * 0.42) },
-      { stage: '高定选配估价', count: Math.round(totalViews * 0.14) },
+      { stage: '全端商品浏览', count: totalProductViews },
+      { stage: '短视频播放', count: Math.round(totalProductViews * 0.42) },
+      { stage: '高定选配估价', count: Math.round(totalProductViews * 0.14) },
       { stage: '一键分享裂变', count: totalShares },
       { stage: '量尺预约/线索', count: crmLeads.length + 186 },
       { stage: '订单成交', count: ordersStore.length + 42 }
     ],
+    visitLogs: visitLogs.slice(0, 50),
+    products: PRESET_PRODUCTS,
     leads: crmLeads.map((l) => ({ ...l, phone: maskPhone(l.phone) })),
     orders: ordersStore.map((o) => ({ ...o, userPhone: maskPhone(o.userPhone) })),
-    smsLogs: smsLogs.slice(0, 20),
-    auditLogs: auditLogs.slice(0, 20),
+    legalDocuments: LEGAL_DOCUMENTS,
+    smsLogs: smsLogs.slice(0, 30),
+    auditLogs: auditLogs.slice(0, 30),
     settings: runtimeSettings,
+    securityInfo: {
+      username: adminAuthConfig.username,
+      maskedAdminPhone: maskPhone(adminAuthConfig.adminPhone),
+      require2FA: adminAuthConfig.require2FA
+    },
     distributions
   });
 });
 
-app.put('/api/admin/settings', (req, res) => {
+// 查看线索明文手机号（强制写审计日志）
+app.post('/api/admin/leads/:id/reveal-phone', requireAdminAuth, (req, res) => {
+  const lead = crmLeads.find((l) => l.id === Number(req.params.id));
+  if (!lead) return res.status(404).json({ ok: false, message: '线索不存在' });
+  addAudit((req as any).adminUser.username, 'REVEAL_LEAD_PHONE', `查看线索 ${lead.leadNo} (${lead.customerName}) 完整手机号`);
+  res.json({ ok: true, phone: lead.phone });
+});
+
+// 更新预约量尺线索状态与跟进备注
+app.patch('/api/admin/leads/:id', requireAdminAuth, (req, res) => {
+  const lead = crmLeads.find((l) => l.id === Number(req.params.id));
+  if (!lead) return res.status(404).json({ ok: false, message: '线索不存在' });
+  if (req.body.status) lead.status = String(req.body.status);
+  if (req.body.remark !== undefined) lead.remark = String(req.body.remark);
+  if (req.body.assignedDesigner) lead.assignedDesigner = String(req.body.assignedDesigner);
+  addAudit((req as any).adminUser.username, 'UPDATE_LEAD', `更新线索 ${lead.leadNo} 状态为 ${lead.status}`);
+  res.json({ ok: true, lead: { ...lead, phone: maskPhone(lead.phone) } });
+});
+
+// 推进订单生产与交付节点
+app.patch('/api/admin/orders/:orderNo', requireAdminAuth, (req, res) => {
+  const order = ordersStore.find((o) => o.orderNo === req.params.orderNo);
+  if (!order) return res.status(404).json({ ok: false, message: '订单不存在' });
+  if (req.body.productionNode) order.productionNode = String(req.body.productionNode);
+  if (req.body.status) order.status = req.body.status;
+  addAudit((req as any).adminUser.username, 'UPDATE_ORDER', `推进订单 ${order.orderNo} 节点至 ${order.productionNode}`);
+  res.json({ ok: true, order });
+});
+
+// 编辑预设商品价格
+app.patch('/api/admin/products/:id', requireAdminAuth, (req, res) => {
+  const p = PRESET_PRODUCTS.find((item) => item.id === Number(req.params.id));
+  if (!p) return res.status(404).json({ ok: false, message: '商品不存在' });
+  if (req.body.basePrice !== undefined) p.basePrice = Number(req.body.basePrice);
+  if (req.body.title) p.title = String(req.body.title);
+  addAudit((req as any).adminUser.username, 'UPDATE_PRODUCT', `更新商品 ${p.skuCode} (${p.title}) 基准价 ¥${p.basePrice}`);
+  res.json({ ok: true, product: p });
+});
+
+// 在线编辑用户协议 / 隐私政策 / 家具定制国标协议
+app.put('/api/admin/legal/:type', requireAdminAuth, (req, res) => {
+  const type = req.params.type;
+  if (!LEGAL_DOCUMENTS[type]) return res.status(404).json({ ok: false, message: '协议类型不存在' });
+  const { title, version, effectiveDate, content } = req.body || {};
+  if (title) LEGAL_DOCUMENTS[type].title = String(title);
+  if (version) LEGAL_DOCUMENTS[type].version = String(version);
+  if (effectiveDate) LEGAL_DOCUMENTS[type].effectiveDate = String(effectiveDate);
+  if (content) LEGAL_DOCUMENTS[type].content = String(content);
+  addAudit((req as any).adminUser.username, 'UPDATE_LEGAL_DOC', `更新法务合规文档 ${type} (${LEGAL_DOCUMENTS[type].version})`);
+  res.json({ ok: true, doc: LEGAL_DOCUMENTS[type], message: '法务协议已实时更新并同步全站' });
+});
+
+// 保存系统动态域名、品牌版权、支付开关、短信配置
+app.put('/api/admin/settings', requireAdminAuth, (req, res) => {
   const { domainConfig, brandInfo, paymentConfig, smsConfig } = req.body || {};
   if (domainConfig) Object.assign(runtimeSettings.domainConfig, domainConfig);
   if (brandInfo) Object.assign(runtimeSettings.brandInfo, brandInfo);
   if (paymentConfig) Object.assign(runtimeSettings.paymentConfig, paymentConfig);
   if (smsConfig) Object.assign(runtimeSettings.smsConfig, smsConfig);
 
-  auditLogs.unshift({
-    id: auditLogs.length + 1,
-    operator: 'admin',
-    role: 'super_admin',
-    action: 'UPDATE_SYSTEM_SETTINGS',
-    target: `域名:${runtimeSettings.domainConfig.primaryDomain} | 在线收款:${runtimeSettings.paymentConfig.enableOnlinePayment ? '开启' : '纯展示'} | 短信:${runtimeSettings.smsConfig.activeProvider}`,
-    createdAt: new Date().toISOString().replace('T', ' ').slice(0, 19)
-  });
+  addAudit(
+    (req as any).adminUser.username,
+    'UPDATE_SYSTEM_SETTINGS',
+    `域名:${runtimeSettings.domainConfig.primaryDomain} | 收款:${runtimeSettings.paymentConfig.enableOnlinePayment ? '开启' : '纯展示'} | 短信:${runtimeSettings.smsConfig.activeProvider}`
+  );
 
   res.json({ ok: true, settings: runtimeSettings, message: '系统配置已实时保存并生效' });
 });

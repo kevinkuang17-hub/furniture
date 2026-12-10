@@ -1,134 +1,389 @@
 import React, { useEffect, useState } from 'react';
 
-type Tab = 'bi' | 'leads' | 'distribution' | 'payment_sms' | 'domain_brand';
+type Tab = 'bi' | 'leads' | 'orders' | 'products' | 'distribution' | 'legal_brand' | 'payment_sms' | 'security';
 
 export default function App() {
+  // 登录与 2FA 状态
+  const [token, setToken] = useState<string>(() => sessionStorage.getItem('aikstar_admin_token') || '');
+  const [loginStep, setLoginStep] = useState<1 | 2>(1);
+  const [username, setUsername] = useState('admin');
+  const [password, setPassword] = useState('');
+  const [challengeId, setChallengeId] = useState('');
+  const [code2FA, setCode2FA] = useState('');
+  const [authMsg, setAuthMsg] = useState('');
+  const [demoCodeHint, setDemoCodeHint] = useState('');
+
+  // 后台主面板状态
   const [tab, setTab] = useState<Tab>('bi');
   const [data, setData] = useState<any>(null);
   const [saveTip, setSaveTip] = useState('');
+  const [revealedPhones, setRevealedPhones] = useState<Record<number, string>>({});
 
   // 可编辑配置状态
   const [domainCfg, setDomainCfg] = useState<any>({});
   const [brandCfg, setBrandCfg] = useState<any>({});
   const [payCfg, setPayCfg] = useState<any>({ enableOnlinePayment: false, channels: [] });
   const [smsCfg, setSmsCfg] = useState<any>({ activeProvider: 'huawei', signature: 'Aikstar极简家具' });
+  const [legalDocs, setLegalDocs] = useState<any>({});
+  const [activeLegalKey, setActiveLegalKey] = useState<'user_agreement' | 'privacy_policy' | 'custom_service_terms'>('user_agreement');
 
-  async function loadDashboard() {
-    const res = await fetch('/api/admin/dashboard');
+  // 修改密码/2FA手机表单
+  const [secForm, setSecForm] = useState({ oldPassword: '', newPassword: '', adminPhone: '' });
+
+  function authHeaders(): Record<string, string> {
+    return {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    };
+  }
+
+  function showToast(msg: string) {
+    setSaveTip(msg);
+    setTimeout(() => setSaveTip(''), 3500);
+  }
+
+  async function loadDashboard(activeToken = token) {
+    if (!activeToken) return;
+    const res = await fetch('/api/admin/dashboard', {
+      headers: { Authorization: `Bearer ${activeToken}` }
+    });
+    if (res.status === 401) {
+      sessionStorage.removeItem('aikstar_admin_token');
+      setToken('');
+      setLoginStep(1);
+      return;
+    }
     const json = await res.json();
     setData(json);
     setDomainCfg(json.settings?.domainConfig || {});
     setBrandCfg(json.settings?.brandInfo || {});
     setPayCfg(json.settings?.paymentConfig || { enableOnlinePayment: false, channels: [] });
     setSmsCfg(json.settings?.smsConfig || {});
+    setLegalDocs(json.legalDocuments || {});
   }
 
   useEffect(() => {
-    loadDashboard().catch(() => {});
-  }, []);
+    if (token) loadDashboard(token).catch(() => {});
+  }, [token]);
+
+  async function handleLoginStep1(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthMsg('');
+    const res = await fetch('/api/admin/auth/login-step1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password })
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      setAuthMsg(json.message || '账号或密码错误');
+      return;
+    }
+    setChallengeId(json.challengeId);
+    setDemoCodeHint(json.demo2FACode ? `当前动态二次验证码（测试）：${json.demo2FACode}` : `已发送至 ${json.maskedAdminPhone}`);
+    setAuthMsg(json.message);
+    setLoginStep(2);
+  }
+
+  async function handleVerify2FA(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthMsg('');
+    const res = await fetch('/api/admin/auth/verify-2fa', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challengeId, code: code2FA })
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      setAuthMsg(json.message || '二次认证失败');
+      return;
+    }
+    sessionStorage.setItem('aikstar_admin_token', json.token);
+    setToken(json.token);
+    setPassword('');
+    setCode2FA('');
+    setLoginStep(1);
+  }
+
+  function handleLogout() {
+    sessionStorage.removeItem('aikstar_admin_token');
+    setToken('');
+    setData(null);
+    setLoginStep(1);
+  }
 
   async function saveSettings(partial: any) {
     const res = await fetch('/api/admin/settings', {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify(partial)
     });
     const json = await res.json();
-    setSaveTip(json.message || '保存成功');
-    setTimeout(() => setSaveTip(''), 3500);
+    showToast(json.message || '配置已保存');
     loadDashboard();
   }
 
-  return (
-    <div className="min-h-screen flex bg-[#F6F5F2] text-[#181818]">
-      {/* 左侧导航 */}
-      <aside className="w-60 bg-[#181818] text-white flex flex-col p-5 shrink-0">
-        <div className="pb-6 border-b border-white/10">
-          <div className="text-base font-semibold tracking-[0.2em]">AIKSTAR ADMIN</div>
-          <div className="text-xs text-white/60 mt-1">极简家具全渠道管理中台</div>
+  async function revealLeadPhone(id: number) {
+    const res = await fetch(`/api/admin/leads/${id}/reveal-phone`, {
+      method: 'POST',
+      headers: authHeaders()
+    });
+    const json = await res.json();
+    if (json.ok) {
+      setRevealedPhones((prev) => ({ ...prev, [id]: json.phone }));
+      showToast('已记录敏感信息查阅审计日志');
+      loadDashboard();
+    }
+  }
+
+  async function updateLeadStatus(id: number, status: string) {
+    await fetch(`/api/admin/leads/${id}`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ status })
+    });
+    showToast('线索跟进状态已更新');
+    loadDashboard();
+  }
+
+  async function updateOrderNode(orderNo: string, productionNode: string) {
+    await fetch(`/api/admin/orders/${orderNo}`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ productionNode })
+    });
+    showToast(`订单 ${orderNo} 生产节点已更新`);
+    loadDashboard();
+  }
+
+  async function saveLegalDoc(type: string) {
+    const doc = legalDocs[type];
+    const res = await fetch(`/api/admin/legal/${type}`, {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify(doc)
+    });
+    const json = await res.json();
+    showToast(json.message || '协议已保存');
+    loadDashboard();
+  }
+
+  async function handleChangeSecurity(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/admin/auth/change-password', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify(secForm)
+    });
+    const json = await res.json();
+    showToast(json.message || '安全配置已更新');
+    if (json.ok) setSecForm({ oldPassword: '', newPassword: '', adminPhone: '' });
+    loadDashboard();
+  }
+
+  // ==================== 登录 + 二次认证（2FA）保护页 ====================
+  if (!token) {
+    return (
+      <div className="min-h-screen bg-[#181818] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-2xl p-8 shadow-2xl space-y-6">
+          <div className="text-center space-y-1.5">
+            <div className="text-xl font-bold tracking-[0.2em] text-[#111111]">AIKSTAR ADMIN</div>
+            <div className="text-sm text-[#4B4B4B]">极简家具全渠道管理中台 · 密码 + 二次安全认证</div>
+          </div>
+
+          {/* 步骤指示 */}
+          <div className="grid grid-cols-2 gap-2 text-xs text-center">
+            <div className={`py-2 rounded-lg font-semibold ${loginStep === 1 ? 'bg-[#111111] text-white' : 'bg-[#F2EFE9] text-[#555]'}`}>
+              1. 账号密码校验
+            </div>
+            <div className={`py-2 rounded-lg font-semibold ${loginStep === 2 ? 'bg-[#9E784B] text-white' : 'bg-[#F2EFE9] text-[#555]'}`}>
+              2. 二次安全认证 (2FA)
+            </div>
+          </div>
+
+          {loginStep === 1 ? (
+            <form onSubmit={handleLoginStep1} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#222] mb-1">管理员账号</label>
+                <input
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC2] text-sm"
+                  placeholder="admin"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#222] mb-1">登录密码</label>
+                <input
+                  required
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC2] text-sm"
+                  placeholder="请输入管理员密码（初始：Aikstar@2026）"
+                />
+              </div>
+              {authMsg && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs">{authMsg}</div>}
+              <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white text-sm font-semibold hover:opacity-90 cursor-pointer">
+                下一步：获取二次认证码 →
+              </button>
+              <div className="text-center text-xs text-[#666]">
+                默认初始账号：<span className="font-mono font-semibold">admin</span> / 初始密码：<span className="font-mono font-semibold">Aikstar@2026</span>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleVerify2FA} className="space-y-4">
+              <div className="p-3 rounded-xl bg-[#FAF5EE] border border-[#E6D5BC] text-xs text-[#7A5930] space-y-1">
+                <div className="font-semibold">二次安全认证已触发</div>
+                <div>{demoCodeHint}</div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#222] mb-1">6 位二次认证验证码</label>
+                <input
+                  required
+                  value={code2FA}
+                  onChange={(e) => setCode2FA(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#CFCBC2] text-sm font-mono tracking-widest"
+                  placeholder="输入 6 位动态安全码"
+                />
+              </div>
+              {authMsg && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs">{authMsg}</div>}
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setLoginStep(1)} className="px-4 py-3 rounded-full border border-[#CCC] text-sm cursor-pointer">
+                  返回
+                </button>
+                <button type="submit" className="flex-1 py-3 rounded-full bg-[#9E784B] text-white text-sm font-semibold hover:opacity-90 cursor-pointer">
+                  验证并安全进入后台
+                </button>
+              </div>
+            </form>
+          )}
         </div>
-        <nav className="mt-6 space-y-1.5 text-xs flex-1">
+      </div>
+    );
+  }
+
+  // ==================== 已登录：全功能大厂级运营管理后台 ====================
+  const activeDoc = legalDocs[activeLegalKey] || { title: '', version: '', effectiveDate: '', content: '' };
+
+  return (
+    <div className="min-h-screen flex bg-[#F6F5F2] text-[#111111]">
+      {/* 左侧导航栏 */}
+      <aside className="w-64 bg-[#181818] text-white flex flex-col p-5 shrink-0">
+        <div className="pb-5 border-b border-white/15">
+          <div className="text-base font-bold tracking-[0.18em]">AIKSTAR ADMIN</div>
+          <div className="text-xs text-white/70 mt-1">极简家具全渠道运营中台</div>
+        </div>
+        <nav className="mt-5 space-y-1 text-sm flex-1">
           {[
-            { id: 'bi', label: 'BI 数据驾驶舱与漏斗' },
-            { id: 'leads', label: '量尺 CRM 线索与订单' },
-            { id: 'distribution', label: '全端应用与分发下载中心' },
-            { id: 'payment_sms', label: '收款开关与企业短信配置' },
-            { id: 'domain_brand', label: '动态域名与品牌合规设置' }
+            { id: 'bi', label: 'BI 驾驶舱与访问日志' },
+            { id: 'leads', label: '预约量尺与高定线索 CRM' },
+            { id: 'orders', label: '在线订单与交付管理' },
+            { id: 'products', label: '24 款极简商品库' },
+            { id: 'distribution', label: '全端应用与分发下载' },
+            { id: 'legal_brand', label: '版权 / 隐私 / 协议管理' },
+            { id: 'payment_sms', label: '收款开关 / 短信 / 域名' },
+            { id: 'security', label: '密码 2FA 与审计日志' }
           ].map((item) => (
             <button
               key={item.id}
               onClick={() => setTab(item.id as Tab)}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl transition ${
-                tab === item.id ? 'bg-[#B8956A] text-white font-semibold' : 'text-white/75 hover:bg-white/10'
+              className={`w-full text-left px-3.5 py-2.5 rounded-xl transition cursor-pointer ${
+                tab === item.id ? 'bg-[#9E784B] text-white font-semibold' : 'text-white/80 hover:bg-white/10'
               }`}
             >
               {item.label}
             </button>
           ))}
         </nav>
-        <div className="pt-4 border-t border-white/10 text-[11px] text-white/50">
+        <div className="pt-4 border-t border-white/15 space-y-2 text-xs text-white/70">
           <div>当前域名：{domainCfg.primaryDomain || 'aikstar.cn'}</div>
-          <div>交易模式：{payCfg.enableOnlinePayment ? '在线收款已开启' : '纯展示/预约留资'}</div>
+          <div>收款模式：{payCfg.enableOnlinePayment ? '在线收款已开启' : '纯展示/留资模式'}</div>
+          <button onClick={handleLogout} className="w-full py-2 rounded-lg bg-white/10 hover:bg-white/20 text-white font-medium cursor-pointer">
+            安全退出登录
+          </button>
         </div>
       </aside>
 
-      {/* 右侧主内容 */}
+      {/* 右侧主内容区 */}
       <main className="flex-1 p-6 lg:p-8 overflow-y-auto space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold">Aikstar 极简家具 · 数字化运营中台</h1>
-            <p className="text-xs text-[#666] mt-0.5">一套后台统一管理品牌官网、H5、微信小程序、微信公众号与 iOS/Android App</p>
+            <h1 className="text-xl font-bold text-[#111111]">Aikstar 极简家具 · 全量运营管理中台</h1>
+            <p className="text-xs text-[#4B4B4B] mt-0.5">实时监控全站访问量与访问时间、量尺预约详情、订单交付、版权隐私协议与全端分发</p>
           </div>
-          {saveTip && <span className="px-3.5 py-1.5 rounded-full bg-[#181818] text-white text-xs">{saveTip}</span>}
+          <div className="flex items-center gap-2">
+            {saveTip && <span className="px-4 py-1.5 rounded-full bg-[#111111] text-white text-xs font-medium">{saveTip}</span>}
+            <button onClick={() => loadDashboard()} className="px-3.5 py-1.5 rounded-lg bg-white border border-[#DDD] text-xs font-medium cursor-pointer">
+              刷新实时数据
+            </button>
+          </div>
         </div>
 
-        {/* 1. BI 数据驾驶舱 */}
+        {/* 1. BI 驾驶舱 + 实时访问量与访问时间明细 */}
         {tab === 'bi' && (
           <div className="space-y-6">
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3.5">
               {[
-                { label: '预设极简商品', val: data?.kpis?.totalProducts ?? 24 },
-                { label: '全端总浏览', val: (data?.kpis?.totalViews ?? 0).toLocaleString() },
+                { label: '全站总访问量 PV', val: (data?.kpis?.totalSiteVisits ?? 0).toLocaleString() },
+                { label: '独立访客 UV', val: (data?.kpis?.uniqueVisitors ?? 0).toLocaleString() },
+                { label: '商品总浏览', val: (data?.kpis?.totalProductViews ?? 0).toLocaleString() },
                 { label: '一键分享裂变', val: (data?.kpis?.totalShares ?? 0).toLocaleString() },
-                { label: '量尺/高定线索', val: data?.kpis?.totalLeads ?? 0 },
+                { label: '预约量尺线索', val: data?.kpis?.totalLeads ?? 0 },
                 { label: '在线订单数', val: data?.kpis?.totalOrders ?? 0 },
-                { label: '全端分发下载', val: (data?.kpis?.totalDownloads ?? 0).toLocaleString() }
+                { label: '全端下载次数', val: (data?.kpis?.totalDownloads ?? 0).toLocaleString() }
               ].map((k, idx) => (
-                <div key={idx} className="bg-white rounded-2xl p-4 border border-[#E8E4DC]">
-                  <div className="text-xs text-[#777]">{k.label}</div>
-                  <div className="text-2xl font-semibold mt-1">{k.val}</div>
+                <div key={idx} className="bg-white rounded-2xl p-4 border border-[#E5E0D6]">
+                  <div className="text-xs text-[#555]">{k.label}</div>
+                  <div className="text-xl font-bold text-[#111111] mt-1">{k.val}</div>
                 </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="bg-white rounded-2xl p-6 border border-[#E8E4DC] space-y-4">
-                <h2 className="text-sm font-semibold">全链路转化漏斗（对标大厂 BI 标准）</h2>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* 实时访问时间、IP、终端明细 */}
+              <div className="lg:col-span-7 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-3">
+                <h2 className="text-sm font-bold text-[#111111]">全站实时访问明细（访问时间 / 页面 / IP / 终端）</h2>
+                <div className="overflow-x-auto max-h-80 overflow-y-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="border-b border-[#EFECE7] text-[#555] sticky top-0 bg-white">
+                      <tr>
+                        <th className="py-2">访问时间</th>
+                        <th className="py-2">访问路径</th>
+                        <th className="py-2">访客 IP</th>
+                        <th className="py-2">终端类型</th>
+                        <th className="py-2">来源</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F4F1EB]">
+                      {(data?.visitLogs || []).map((v: any) => (
+                        <tr key={v.id}>
+                          <td className="py-2 font-mono text-[#333]">{v.time}</td>
+                          <td className="py-2 font-mono">{v.path}</td>
+                          <td className="py-2 font-mono">{v.ip}</td>
+                          <td className="py-2"><span className="px-2 py-0.5 rounded bg-[#F6F5F2]">{v.device}</span></td>
+                          <td className="py-2 text-[#666] truncate max-w-[140px]">{v.referrer}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* 转化漏斗 */}
+              <div className="lg:col-span-5 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+                <h2 className="text-sm font-bold text-[#111111]">全链路业务转化漏斗</h2>
                 <div className="space-y-3">
                   {(data?.funnel || []).map((f: any, idx: number) => (
                     <div key={idx} className="space-y-1">
                       <div className="flex justify-between text-xs">
-                        <span>{f.stage}</span>
-                        <span className="font-semibold">{f.count.toLocaleString()}</span>
+                        <span className="font-medium">{f.stage}</span>
+                        <span className="font-bold">{f.count.toLocaleString()}</span>
                       </div>
-                      <div className="h-2 rounded-full bg-[#F2EFE9] overflow-hidden">
-                        <div className="h-full bg-[#B8956A]" style={{ width: `${Math.max(8, 100 - idx * 16)}%` }} />
+                      <div className="h-2.5 rounded-full bg-[#F2EFE9] overflow-hidden">
+                        <div className="h-full bg-[#9E784B]" style={{ width: `${Math.max(10, 100 - idx * 16)}%` }} />
                       </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="bg-white rounded-2xl p-6 border border-[#E8E4DC] space-y-3">
-                <h2 className="text-sm font-semibold">RBAC 安全与敏感操作审计日志</h2>
-                <div className="space-y-2 text-xs">
-                  {(data?.auditLogs || []).map((log: any) => (
-                    <div key={log.id} className="p-2.5 rounded-xl bg-[#FAF9F6] flex justify-between gap-2">
-                      <div>
-                        <span className="font-semibold">{log.operator}</span> ({log.role}) · {log.action}
-                        <div className="text-[#777] mt-0.5">{log.target}</div>
-                      </div>
-                      <span className="text-[#999] shrink-0">{log.createdAt}</span>
                     </div>
                   ))}
                 </div>
@@ -137,122 +392,318 @@ export default function App() {
           </div>
         )}
 
-        {/* 2. CRM 线索与订单（手机号自动脱敏） */}
+        {/* 2. 预约量尺与高定线索 CRM（完整相关信息展示） */}
         {tab === 'leads' && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-2xl p-6 border border-[#E8E4DC] space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">量尺预约 / 材质小样 / 招商线索 CRM（手机号自动脱敏防泄露）</h2>
-                <span className="text-xs text-[#B8956A]">RBAC 脱敏保护已启用</span>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="border-b border-[#EFECE7] text-[#777]">
-                    <tr>
-                      <th className="py-2">线索单号</th>
-                      <th className="py-2">类型</th>
-                      <th className="py-2">客户</th>
-                      <th className="py-2">手机号(脱敏)</th>
-                      <th className="py-2">城市/面积</th>
-                      <th className="py-2">分配设计师</th>
-                      <th className="py-2">状态</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F4F1EB]">
-                    {(data?.leads || []).map((l: any) => (
-                      <tr key={l.id}>
-                        <td className="py-2.5 font-mono">{l.leadNo}</td>
-                        <td className="py-2.5">{l.leadType}</td>
-                        <td className="py-2.5 font-medium">{l.customerName}</td>
-                        <td className="py-2.5 font-mono">{l.phone}</td>
-                        <td className="py-2.5">{l.city} {l.areaSqm}</td>
-                        <td className="py-2.5">{l.assignedDesigner}</td>
-                        <td className="py-2.5"><span className="px-2 py-0.5 rounded bg-[#F6F5F2]">{l.status}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+          <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold">预约量尺 / 高定小样 / 招商线索完整档案（共 {data?.leads?.length || 0} 条）</h2>
+              <span className="text-xs text-[#9E784B] font-medium">默认脱敏保护 · 点击「查看明文」自动记录审计日志</span>
             </div>
-
-            <div className="bg-white rounded-2xl p-6 border border-[#E8E4DC] space-y-4">
-              <h2 className="text-sm font-semibold">小程序 / H5 在线订单与生产透明追踪</h2>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="border-b border-[#EFECE7] text-[#777]">
-                    <tr>
-                      <th className="py-2">订单号</th>
-                      <th className="py-2">来源端</th>
-                      <th className="py-2">客户(脱敏)</th>
-                      <th className="py-2">总价 / 应付</th>
-                      <th className="py-2">收款渠道</th>
-                      <th className="py-2">工厂交付节点</th>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="border-b border-[#EFECE7] text-[#555]">
+                  <tr>
+                    <th className="py-2.5 pr-3">单号 / 预约时间</th>
+                    <th className="py-2.5 pr-3">业务类型 / 来源</th>
+                    <th className="py-2.5 pr-3">客户与手机号</th>
+                    <th className="py-2.5 pr-3">城市 / 面积 / 风格</th>
+                    <th className="py-2.5 pr-3">高定方案与备注</th>
+                    <th className="py-2.5 pr-3">设计师</th>
+                    <th className="py-2.5">跟进状态</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F2EFE9]">
+                  {(data?.leads || []).map((l: any) => (
+                    <tr key={l.id} className="align-top">
+                      <td className="py-3 pr-3">
+                        <div className="font-mono font-semibold">{l.leadNo}</div>
+                        <div className="text-[#666] mt-0.5">{l.createdAt}</div>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <span className="px-2 py-0.5 rounded bg-[#FAF5EE] text-[#9E784B] font-medium">{l.leadType}</span>
+                        <div className="text-[#666] mt-1">端：{l.sourceChannel} / {l.referrerId || '直客'}</div>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div className="font-semibold">{l.customerName}</div>
+                        <div className="flex items-center gap-1.5 mt-0.5">
+                          <span className="font-mono">{revealedPhones[l.id] || l.phone}</span>
+                          {!revealedPhones[l.id] && (
+                            <button onClick={() => revealLeadPhone(l.id)} className="text-[#9E784B] underline cursor-pointer">
+                              看明文
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div>{l.city || '-'} · {l.areaSqm || '-'}</div>
+                        <div className="text-[#666] mt-0.5">风格：{l.stylePreference}</div>
+                      </td>
+                      <td className="py-3 pr-3 max-w-xs">
+                        {l.bespokeSnapshot?.productTitle && (
+                          <div className="font-medium text-[#111]">
+                            {l.bespokeSnapshot.productTitle}（估价 ¥{l.bespokeSnapshot.totalEstimate?.toLocaleString()}）
+                          </div>
+                        )}
+                        <div className="text-[#555] mt-0.5">{l.remark || '无额外备注'}</div>
+                      </td>
+                      <td className="py-3 pr-3 font-medium">{l.assignedDesigner}</td>
+                      <td className="py-3">
+                        <select
+                          value={l.status}
+                          onChange={(e) => updateLeadStatus(l.id, e.target.value)}
+                          className="px-2 py-1 rounded-lg border border-[#DDD] bg-white text-xs"
+                        >
+                          <option value="new">待联系</option>
+                          <option value="contacted">已联系</option>
+                          <option value="measured">已上门量尺</option>
+                          <option value="designing">3D出图中</option>
+                          <option value="won">已成交</option>
+                          <option value="lost">已流失</option>
+                        </select>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F4F1EB]">
-                    {(data?.orders || []).map((o: any) => (
-                      <tr key={o.orderNo}>
-                        <td className="py-2.5 font-mono">{o.orderNo}</td>
-                        <td className="py-2.5">{o.channelSource}</td>
-                        <td className="py-2.5">{o.customerName} ({o.userPhone})</td>
-                        <td className="py-2.5">¥{o.totalAmount.toLocaleString()} / <b>¥{o.payableAmount.toLocaleString()}</b></td>
-                        <td className="py-2.5">{o.payChannel}</td>
-                        <td className="py-2.5 text-[#B8956A]">{o.productionNode}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         )}
 
-        {/* 3. 全端应用与分发下载中心（后台直接下载 App/小程序/H5/公众号） */}
+        {/* 3. 在线订单与生产交付完整信息 */}
+        {tab === 'orders' && (
+          <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+            <h2 className="text-sm font-bold">小程序 / H5 / 官网下单完整详情与工厂生产追踪（共 {data?.orders?.length || 0} 笔）</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="border-b border-[#EFECE7] text-[#555]">
+                  <tr>
+                    <th className="py-2.5 pr-3">订单号 / 下单时间</th>
+                    <th className="py-2.5 pr-3">来源端 / 模式</th>
+                    <th className="py-2.5 pr-3">客户 / 收货地址</th>
+                    <th className="py-2.5 pr-3">商品与定制规格明细</th>
+                    <th className="py-2.5 pr-3">总额 / 应付 / 通道</th>
+                    <th className="py-2.5">工厂交付节点</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F2EFE9]">
+                  {(data?.orders || []).map((o: any) => (
+                    <tr key={o.orderNo} className="align-top">
+                      <td className="py-3 pr-3">
+                        <div className="font-mono font-semibold">{o.orderNo}</div>
+                        <div className="text-[#666] mt-0.5">下单：{o.createdAt}</div>
+                        {o.paidAt && <div className="text-green-700 mt-0.5">支付：{o.paidAt}</div>}
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div>{o.channelSource}</div>
+                        <div className="text-[#666] mt-0.5">{o.orderMode === 'custom_deposit' ? '30%定制预付定金' : '成品全款'}</div>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div className="font-semibold">{o.customerName} ({o.userPhone})</div>
+                        <div className="text-[#555] mt-0.5 max-w-[180px]">{o.shippingAddress || '未填地址'}</div>
+                      </td>
+                      <td className="py-3 pr-3 max-w-xs">
+                        {(o.items || []).map((it: any, idx: number) => (
+                          <div key={idx} className="mb-1">
+                            <div className="font-medium">{it.productTitle} × {it.qty}</div>
+                            <div className="text-[#666]">{it.specSummary}</div>
+                          </div>
+                        ))}
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div>总额：¥{o.totalAmount?.toLocaleString()}</div>
+                        <div className="font-bold text-[#9E784B]">应付：¥{o.payableAmount?.toLocaleString()}</div>
+                        <div className="text-[#666]">通道：{o.payChannel}</div>
+                      </td>
+                      <td className="py-3">
+                        <select
+                          value={o.productionNode}
+                          onChange={(e) => updateOrderNode(o.orderNo, e.target.value)}
+                          className="px-2 py-1 rounded-lg border border-[#DDD] bg-white text-xs"
+                        >
+                          <option value="待确认图纸">待确认图纸</option>
+                          <option value="选材开料中">选材开料中</option>
+                          <option value="激光封边质检中">激光封边质检中</option>
+                          <option value="工厂试装质检完成">工厂试装质检完成</option>
+                          <option value="专车防震配送中">专车防震配送中</option>
+                          <option value="白手套安装已完成">白手套安装已完成</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 4. 24 款极简商品库管理 */}
+        {tab === 'products' && (
+          <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+            <h2 className="text-sm font-bold">24 款预设极简家具商品库（真实高清实拍图 · 浏览与分享数据）</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="border-b border-[#EFECE7] text-[#555]">
+                  <tr>
+                    <th className="py-2">实拍图</th>
+                    <th className="py-2">SKU / 名称</th>
+                    <th className="py-2">空间 / 极简风格</th>
+                    <th className="py-2">基准价</th>
+                    <th className="py-2">浏览量</th>
+                    <th className="py-2">一键分享数</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F4F1EB]">
+                  {(data?.products || []).map((p: any) => (
+                    <tr key={p.id}>
+                      <td className="py-2"><img src={p.coverImage} alt={p.title} className="w-14 h-10 rounded object-cover" /></td>
+                      <td className="py-2">
+                        <div className="font-semibold">{p.title}</div>
+                        <div className="text-[#666] font-mono">{p.skuCode}</div>
+                      </td>
+                      <td className="py-2">{p.spaceName} · {p.styleName}</td>
+                      <td className="py-2 font-bold">¥{p.basePrice.toLocaleString()}/{p.priceUnit}</td>
+                      <td className="py-2">{p.viewCount.toLocaleString()}</td>
+                      <td className="py-2 text-[#9E784B] font-semibold">{p.shareCount}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* 5. 全端应用与分发下载中心（含二维码） */}
         {tab === 'distribution' && (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {(data?.distributions || []).map((d: any) => (
-              <div key={d.platform} className="bg-white rounded-2xl p-5 border border-[#E8E4DC] flex flex-col justify-between space-y-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold">{d.name}</span>
-                    <span className="px-2 py-0.5 rounded-full text-xs bg-[#F6F5F2] text-[#B8956A]">v{d.version}</span>
+            {(data?.distributions || []).map((d: any) => {
+              const dlUrl = `${window.location.origin}/api/distributions/${d.platform}/download`;
+              return (
+                <div key={d.platform} className="bg-white rounded-2xl p-5 border border-[#E5E0D6] flex flex-col justify-between space-y-4">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-bold">{d.name}</span>
+                      <span className="px-2 py-0.5 rounded-full text-xs bg-[#F6F5F2] text-[#9E784B]">v{d.version}</span>
+                    </div>
+                    <div className="flex justify-center py-2 bg-[#FAF9F6] rounded-xl">
+                      <img
+                        src={`https://api.qrserver.com/v1/create-qr-code/?size=140x140&margin=6&data=${encodeURIComponent(dlUrl)}`}
+                        alt={d.name}
+                        className="w-28 h-28 bg-white p-1 rounded border"
+                      />
+                    </div>
+                    <p className="text-xs text-[#555] leading-relaxed">{d.releaseNotes}</p>
+                    <div className="text-xs text-[#777]">文件：{d.fileName}（{d.size}）· 已下载 {d.downloadCount} 次</div>
                   </div>
-                  <p className="text-xs text-[#666] leading-relaxed">{d.releaseNotes}</p>
-                  <div className="text-xs text-[#888]">包名：{d.fileName}（{d.size}）· 已下载 {d.downloadCount} 次</div>
+                  <a href={`/api/distributions/${d.platform}/download`} className="block text-center py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold">
+                    后台一键下载分发包
+                  </a>
                 </div>
-                <a
-                  href={`/api/distributions/${d.platform}/download`}
-                  className="block text-center py-2.5 rounded-full bg-[#181818] text-white text-xs font-medium hover:opacity-90"
-                >
-                  后台一键下载分发包 / 配置文件
-                </a>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
-        {/* 4. 收款开关与企业短信配置 */}
-        {tab === 'payment_sms' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-2xl p-6 border border-[#E8E4DC] space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">交易模式与多通道收款总开关</h2>
-                <label className="flex items-center gap-2 text-xs cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(payCfg.enableOnlinePayment)}
-                    onChange={(e) => setPayCfg({ ...payCfg, enableOnlinePayment: e.target.checked })}
+        {/* 6. 版权 / 隐私政策 / 用户协议 / 行业国标在线管理 */}
+        {tab === 'legal_brand' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+              <h2 className="text-sm font-bold">品牌信息、版权声明、备案号与版本号</h2>
+              <div className="space-y-2.5 text-xs">
+                {[
+                  { key: 'brandName', label: '品牌名称' },
+                  { key: 'companyName', label: '企业主体全称' },
+                  { key: 'copyright', label: '版权声明（全端页脚展示）' },
+                  { key: 'icpNumber', label: 'ICP 备案号' },
+                  { key: 'policeRecord', label: '公安联网备案号' },
+                  { key: 'version', label: '全端版本号' },
+                  { key: 'hotline', label: '全国 400 热线' },
+                  { key: 'email', label: '商务/招商邮箱' },
+                  { key: 'address', label: '总部展厅地址' }
+                ].map((f) => (
+                  <div key={f.key}>
+                    <label className="block text-[#555] font-medium mb-1">{f.label}</label>
+                    <input value={brandCfg[f.key] || ''} onChange={(e) => setBrandCfg({ ...brandCfg, [f.key]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => saveSettings({ brandInfo: brandCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
+                保存品牌与版权信息（全站实时同步）
+              </button>
+            </div>
+
+            <div className="lg:col-span-7 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold">用户协议 / 隐私保护政策 / 家具定制国标在线编辑</h2>
+                <div className="flex gap-1.5 text-xs">
+                  {[
+                    { k: 'user_agreement', label: '用户协议' },
+                    { k: 'privacy_policy', label: '隐私政策' },
+                    { k: 'custom_service_terms', label: '定制与国标协议' }
+                  ].map((item) => (
+                    <button
+                      key={item.k}
+                      onClick={() => setActiveLegalKey(item.k as any)}
+                      className={`px-3 py-1.5 rounded-lg border cursor-pointer ${activeLegalKey === item.k ? 'bg-[#111111] text-white border-[#111111]' : 'bg-white border-[#DDD]'}`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[#555] mb-1">协议标题</label>
+                    <input
+                      value={activeDoc.title || ''}
+                      onChange={(e) => setLegalDocs({ ...legalDocs, [activeLegalKey]: { ...activeDoc, title: e.target.value } })}
+                      className="w-full px-3 py-2 rounded-xl border border-[#DDD]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#555] mb-1">版本号</label>
+                    <input
+                      value={activeDoc.version || ''}
+                      onChange={(e) => setLegalDocs({ ...legalDocs, [activeLegalKey]: { ...activeDoc, version: e.target.value } })}
+                      className="w-full px-3 py-2 rounded-xl border border-[#DDD]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[#555] mb-1">协议正文内容（支持随时修改并同步官网/小程序/App）</label>
+                  <textarea
+                    rows={12}
+                    value={activeDoc.content || ''}
+                    onChange={(e) => setLegalDocs({ ...legalDocs, [activeLegalKey]: { ...activeDoc, content: e.target.value } })}
+                    className="w-full px-3 py-2.5 rounded-xl border border-[#DDD] leading-6"
                   />
-                  <span>{payCfg.enableOnlinePayment ? '已开启在线收款' : '当前为纯展示模式'}</span>
+                </div>
+                <button onClick={() => saveLegalDoc(activeLegalKey)} className="px-6 py-2.5 rounded-full bg-[#9E784B] text-white text-xs font-semibold cursor-pointer">
+                  保存当前协议并同步全端
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 7. 收款总开关 / 企业短信 / 动态域名 */}
+        {tab === 'payment_sms' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold">收款总开关与通道</h2>
+                <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                  <input type="checkbox" checked={Boolean(payCfg.enableOnlinePayment)} onChange={(e) => setPayCfg({ ...payCfg, enableOnlinePayment: e.target.checked })} />
+                  <span>{payCfg.enableOnlinePayment ? '已开启' : '纯展示'}</span>
                 </label>
               </div>
-              <p className="text-xs text-[#666]">关闭时，全端（小程序/H5/官网）自动隐藏支付结算，转为「高端定制选配 + 预约量尺留资」展示模式；开启后立即支持在线下单收款。</p>
               <div className="space-y-2">
                 {(payCfg.channels || []).map((ch: any, idx: number) => (
                   <div key={ch.code} className="p-3 rounded-xl bg-[#FAF9F6] flex items-center justify-between text-xs">
                     <div>
                       <div className="font-semibold">{ch.name}</div>
-                      <div className="text-[#777]">{ch.providerNote}</div>
+                      <div className="text-[#666]">{ch.providerNote}</div>
                     </div>
                     <input
                       type="checkbox"
@@ -266,78 +717,95 @@ export default function App() {
                   </div>
                 ))}
               </div>
-              <button onClick={() => saveSettings({ paymentConfig: payCfg })} className="px-5 py-2.5 rounded-full bg-[#181818] text-white text-xs font-medium">
-                保存交易与收款配置
+              <button onClick={() => saveSettings({ paymentConfig: payCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
+                保存收款配置
               </button>
             </div>
 
-            <div className="bg-white rounded-2xl p-6 border border-[#E8E4DC] space-y-4">
-              <h2 className="text-sm font-semibold">华为云 / 第三方企业短信验证配置</h2>
+            <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+              <h2 className="text-sm font-bold">企业/第三方短信配置</h2>
               <div className="space-y-3 text-xs">
                 <div>
-                  <label className="block text-[#666] mb-1">主用短信通道</label>
+                  <label className="block text-[#555] mb-1">短信服务商</label>
                   <select value={smsCfg.activeProvider} onChange={(e) => setSmsCfg({ ...smsCfg, activeProvider: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]">
-                    <option value="huawei">华为云短信服务 MSG SMS（主推）</option>
+                    <option value="huawei">华为云短信 MSG SMS（主推）</option>
                     <option value="aliyun">阿里云短信</option>
                     <option value="tencent">腾讯云短信</option>
-                    <option value="third_party">第三方企业短信通道（创蓝/梦网/自定义HTTP）</option>
-                    <option value="mock">本地测试模式（免扣费）</option>
+                    <option value="third_party">第三方企业 HTTP 短信网关</option>
+                    <option value="mock">测试模式</option>
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[#666] mb-1">企业短信签名</label>
+                  <label className="block text-[#555] mb-1">短信签名</label>
                   <input value={smsCfg.signature || ''} onChange={(e) => setSmsCfg({ ...smsCfg, signature: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
                 </div>
                 <div>
-                  <label className="block text-[#666] mb-1">防刷冷却间隔（秒）</label>
+                  <label className="block text-[#555] mb-1">防刷冷却间隔（秒）</label>
                   <input type="number" value={smsCfg.cooldownSeconds || 60} onChange={(e) => setSmsCfg({ ...smsCfg, cooldownSeconds: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
                 </div>
               </div>
-              <button onClick={() => saveSettings({ smsConfig: smsCfg })} className="px-5 py-2.5 rounded-full bg-[#181818] text-white text-xs font-medium">
-                保存短信与风控配置
+              <button onClick={() => saveSettings({ smsConfig: smsCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
+                保存短信配置
+              </button>
+            </div>
+
+            <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+              <h2 className="text-sm font-bold">动态域名配置（随时可改）</h2>
+              <div className="space-y-2.5 text-xs">
+                {['primaryDomain', 'wwwDomain', 'adminDomain', 'apiDomain', 'mediaDomain'].map((k) => (
+                  <div key={k}>
+                    <label className="block text-[#555] font-mono mb-1">{k}</label>
+                    <input value={domainCfg[k] || ''} onChange={(e) => setDomainCfg({ ...domainCfg, [k]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD] font-mono" />
+                  </div>
+                ))}
+              </div>
+              <button onClick={() => saveSettings({ domainConfig: domainCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
+                保存动态域名
               </button>
             </div>
           </div>
         )}
 
-        {/* 5. 动态域名与品牌合规设置 */}
-        {tab === 'domain_brand' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white rounded-2xl p-6 border border-[#E8E4DC] space-y-4">
-              <h2 className="text-sm font-semibold">动态域名配置（默认 aikstar.cn，支持随时更改）</h2>
-              <div className="space-y-3 text-xs">
-                {['primaryDomain', 'wwwDomain', 'apiDomain', 'adminDomain', 'mediaDomain'].map((k) => (
-                  <div key={k}>
-                    <label className="block text-[#666] mb-1 font-mono">{k}</label>
-                    <input value={domainCfg[k] || ''} onChange={(e) => setDomainCfg({ ...domainCfg, [k]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD] font-mono" />
-                  </div>
-                ))}
+        {/* 8. 管理员密码 + 二次认证安全设置与审计日志 */}
+        {tab === 'security' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <form onSubmit={handleChangeSecurity} className="lg:col-span-5 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+              <h2 className="text-sm font-bold">管理员密码与二次认证 (2FA) 设置</h2>
+              <div className="text-xs text-[#555]">
+                当前账号：<b className="text-[#111]">{data?.securityInfo?.username}</b> · 2FA 手机：<b className="font-mono">{data?.securityInfo?.maskedAdminPhone}</b>
               </div>
-              <button onClick={() => saveSettings({ domainConfig: domainCfg })} className="px-5 py-2.5 rounded-full bg-[#181818] text-white text-xs font-medium">
-                保存并实时更新全站域名
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block text-[#555] mb-1">原登录密码</label>
+                  <input type="password" value={secForm.oldPassword} onChange={(e) => setSecForm({ ...secForm, oldPassword: e.target.value })} placeholder="验证原密码" className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                </div>
+                <div>
+                  <label className="block text-[#555] mb-1">新登录密码（至少 6 位）</label>
+                  <input type="password" value={secForm.newPassword} onChange={(e) => setSecForm({ ...secForm, newPassword: e.target.value })} placeholder="留空则不修改密码" className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                </div>
+                <div>
+                  <label className="block text-[#555] mb-1">绑定 2FA 二次认证手机号</label>
+                  <input value={secForm.adminPhone} onChange={(e) => setSecForm({ ...secForm, adminPhone: e.target.value })} placeholder="11 位管理员手机号" className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                </div>
+              </div>
+              <button type="submit" className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
+                更新管理员安全设置
               </button>
-            </div>
+            </form>
 
-            <div className="bg-white rounded-2xl p-6 border border-[#E8E4DC] space-y-4">
-              <h2 className="text-sm font-semibold">品牌信息、版权、备案号与版本号</h2>
-              <div className="space-y-3 text-xs">
-                {[
-                  { key: 'brandName', label: '品牌名称' },
-                  { key: 'copyright', label: '版权声明' },
-                  { key: 'icpNumber', label: 'ICP 备案号' },
-                  { key: 'policeRecord', label: '公安网备号' },
-                  { key: 'version', label: '全端展示版本号' },
-                  { key: 'hotline', label: '全国服务热线' }
-                ].map((f) => (
-                  <div key={f.key}>
-                    <label className="block text-[#666] mb-1">{f.label}</label>
-                    <input value={brandCfg[f.key] || ''} onChange={(e) => setBrandCfg({ ...brandCfg, [f.key]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+            <div className="lg:col-span-7 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-3">
+              <h2 className="text-sm font-bold">RBAC 安全操作与敏感查阅审计日志</h2>
+              <div className="space-y-2 text-xs max-h-96 overflow-y-auto">
+                {(data?.auditLogs || []).map((log: any) => (
+                  <div key={log.id} className="p-3 rounded-xl bg-[#FAF9F6] flex justify-between gap-3">
+                    <div>
+                      <span className="font-bold">{log.operator}</span> ({log.role}) · <span className="font-mono text-[#9E784B]">{log.action}</span>
+                      <div className="text-[#4B4B4B] mt-0.5">{log.target}</div>
+                    </div>
+                    <span className="text-[#777] font-mono shrink-0">{log.createdAt}</span>
                   </div>
                 ))}
               </div>
-              <button onClick={() => saveSettings({ brandInfo: brandCfg })} className="px-5 py-2.5 rounded-full bg-[#181818] text-white text-xs font-medium">
-                保存品牌与合规信息
-              </button>
             </div>
           </div>
         )}
