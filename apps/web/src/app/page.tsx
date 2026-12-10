@@ -51,6 +51,19 @@ export default function HomePage() {
   const [downloadModalOpen, setDownloadModalOpen] = useState(false);
   const [shareItem, setShareItem] = useState<{ title: string; price: string; img: string; url: string; copyText: string } | null>(null);
 
+  // 网页版统一会员登录/注册状态（与 /orders 订单中心互通）
+  const [userToken, setUserToken] = useState('');
+  const [userInfo, setUserInfo] = useState<{ name: string; phone: string; level: string } | null>(null);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [authTab, setAuthTab] = useState<'sms' | 'password'>('sms');
+  const [isRegister, setIsRegister] = useState(false);
+  const [loginPhone, setLoginPhone] = useState('');
+  const [loginSmsCode, setLoginSmsCode] = useState('');
+  const [loginPwd, setLoginPwd] = useState('');
+  const [loginName, setLoginName] = useState('');
+  const [loginSmsTip, setLoginSmsTip] = useState('');
+  const [loginErr, setLoginErr] = useState('');
+
   // AI 智能选品顾问状态
   const [aiOpen, setAiOpen] = useState(false);
   const [aiInput, setAiInput] = useState('');
@@ -77,9 +90,61 @@ export default function HomePage() {
   const [leadFeedback, setLeadFeedback] = useState('');
 
   useEffect(() => {
-    if (typeof window !== 'undefined') setOrigin(window.location.origin);
+    if (typeof window !== 'undefined') {
+      setOrigin(window.location.origin);
+      const savedToken = localStorage.getItem('aikstar_user_token') || '';
+      const savedUser = localStorage.getItem('aikstar_user_info');
+      if (savedToken) setUserToken(savedToken);
+      if (savedUser) {
+        try { setUserInfo(JSON.parse(savedUser)); } catch {}
+      }
+    }
     fetch('/api/bootstrap').then((r) => r.json()).then(setBootstrap).catch(() => {});
   }, []);
+
+  async function handleSendLoginSms() {
+    if (!loginPhone) return setLoginSmsTip('请先输入 11 位手机号');
+    const res = await fetch('/api/sms/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: loginPhone, scene: 'login' })
+    });
+    const data = await res.json();
+    setLoginSmsTip(data.debugCode ? `${data.message}（验证码: ${data.debugCode}）` : data.message);
+  }
+
+  async function handleWebLoginSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setLoginErr('');
+    const endpoint = authTab === 'sms' ? '/api/auth/login-sms' : '/api/auth/login-password';
+    const payload = authTab === 'sms'
+      ? { phone: loginPhone, smsCode: loginSmsCode, name: loginName }
+      : { phone: loginPhone, password: loginPwd, isRegister, name: loginName };
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      setLoginErr(data.message || '登录失败');
+      return;
+    }
+    localStorage.setItem('aikstar_user_token', data.token);
+    localStorage.setItem('aikstar_user_info', JSON.stringify(data.user));
+    setUserToken(data.token);
+    setUserInfo(data.user);
+    setLoginModalOpen(false);
+    setLoginPwd('');
+    setLoginSmsCode('');
+  }
+
+  function handleWebLogout() {
+    localStorage.removeItem('aikstar_user_token');
+    localStorage.removeItem('aikstar_user_info');
+    setUserToken('');
+    setUserInfo(null);
+  }
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -557,9 +622,29 @@ export default function HomePage() {
           </nav>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <Link href="/custom" style={{ borderColor: th.textMain, color: th.textMain }} className="hidden sm:inline-block px-4 py-2 rounded-full text-sm font-medium border">
-              在线高定选配
-            </Link>
+            {userToken && userInfo ? (
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/orders"
+                  style={{ borderColor: th.accent, color: th.accent }}
+                  className="px-3.5 py-1.5 rounded-full text-sm font-semibold border hover:opacity-85"
+                >
+                  👤 {userInfo.name} · 我的订单
+                </Link>
+                <button type="button" onClick={handleWebLogout} className="text-xs opacity-75 hover:opacity-100 cursor-pointer">
+                  退出
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => { setLoginErr(''); setLoginSmsTip(''); setLoginModalOpen(true); }}
+                style={{ borderColor: th.textMain, color: th.textMain }}
+                className="px-4 py-2 rounded-full text-sm font-medium border hover:opacity-80 cursor-pointer"
+              >
+                登录 / 注册
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openMeasure('0 元预约免费上门量尺设计', 'measure')}
@@ -838,6 +923,79 @@ export default function HomePage() {
             <button type="button" onClick={() => { navigator.clipboard?.writeText(shareItem.copyText); alert('已复制商品分享链接与推广文案！'); }} className="w-full py-2.5 rounded-full bg-[#111111] text-white text-sm font-medium cursor-pointer">
               一键复制分享链接与推广文案
             </button>
+          </div>
+        </div>
+      )}
+      {/* ==================== 弹窗 5：网页版会员登录 / 注册弹窗 ==================== */}
+      {loginModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white text-[#111111] rounded-2xl max-w-md w-full p-7 space-y-5 shadow-2xl border border-[#E5E2DC]">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-xl font-bold">Aikstar 会员登录 / 注册</h3>
+                <p className="text-xs text-[#475569] mt-1">网页版、小程序、App 账号互通，同步查看订单与专车定位</p>
+              </div>
+              <button type="button" onClick={() => setLoginModalOpen(false)} className="text-base text-[#555] px-2 cursor-pointer">✕</button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F6F5F2] text-sm">
+              <button
+                type="button"
+                onClick={() => { setAuthTab('sms'); setLoginErr(''); }}
+                className={`py-2 rounded-lg font-semibold cursor-pointer ${authTab === 'sms' ? 'bg-white text-[#111111] shadow-sm' : 'text-[#64748B]'}`}
+              >
+                手机验证码登录
+              </button>
+              <button
+                type="button"
+                onClick={() => { setAuthTab('password'); setLoginErr(''); }}
+                className={`py-2 rounded-lg font-semibold cursor-pointer ${authTab === 'password' ? 'bg-white text-[#111111] shadow-sm' : 'text-[#64748B]'}`}
+              >
+                账号密码登录
+              </button>
+            </div>
+
+            <form onSubmit={handleWebLoginSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm font-semibold mb-1">手机号码</label>
+                <input required value={loginPhone} onChange={(e) => setLoginPhone(e.target.value)} placeholder="请输入 11 位手机号" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] text-sm" />
+              </div>
+
+              {authTab === 'sms' ? (
+                <div>
+                  <label className="block text-sm font-semibold mb-1">短信验证码（未注册自动创建）</label>
+                  <div className="flex gap-2">
+                    <input required value={loginSmsCode} onChange={(e) => setLoginSmsCode(e.target.value)} placeholder="输入 6 位验证码" className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] text-sm" />
+                    <button type="button" onClick={handleSendLoginSms} className="px-4 py-2.5 rounded-xl border border-[#111111] text-sm font-semibold whitespace-nowrap cursor-pointer">获取验证码</button>
+                  </div>
+                  {loginSmsTip && <div className="text-xs text-[#9E784B] mt-1.5">{loginSmsTip}</div>}
+                </div>
+              ) : (
+                <>
+                  {isRegister && (
+                    <div>
+                      <label className="block text-sm font-semibold mb-1">您的称呼</label>
+                      <input value={loginName} onChange={(e) => setLoginName(e.target.value)} placeholder="如：陈先生" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] text-sm" />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-sm font-semibold mb-1">登录密码</label>
+                    <input required type="password" value={loginPwd} onChange={(e) => setLoginPwd(e.target.value)} placeholder="至少 6 位密码" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] text-sm" />
+                  </div>
+                  <div className="text-right">
+                    <button type="button" onClick={() => setIsRegister(!isRegister)} className="text-xs text-[#9E784B] underline cursor-pointer">
+                      {isRegister ? '已有账号？去密码登录' : '没有密码？注册新账号'}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {loginErr && <div className="p-3 rounded-xl bg-red-50 text-red-700 text-xs">{loginErr}</div>}
+
+              <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white text-sm font-semibold cursor-pointer">
+                {authTab === 'sms' ? '一键登录 / 注册' : isRegister ? '立即注册并登录' : '立即登录'}
+              </button>
+            </form>
           </div>
         </div>
       )}
