@@ -58,8 +58,20 @@ export default function App() {
     photoUrl: ''
   });
 
-  // 订单打印明细弹窗 & 物流/自配送司机配置弹窗
+  // 订单打印明细弹窗 & 导出抬头配置弹窗 & 物流/自配送司机配置弹窗
   const [printOrder, setPrintOrder] = useState<any>(null);
+  const [exportCfgOpen, setExportCfgOpen] = useState(false);
+  const [exportCfg, setExportCfg] = useState<any>({
+    headerTitle: 'Aikstar 极简家具 — 生产、发货与安装签收明细单',
+    senderCompany: '艾克星极简家居科技有限公司（佛山顺德乐从中心仓）',
+    payeeCompany: '艾克星极简家居科技有限公司',
+    footerNote: '请核对货物外包装完好及配件齐全后签收；主体框架 3 年质保，服务热线 400-888-2026',
+    includeConsignee: true,
+    includeItems: true,
+    includePayee: true,
+    includeSender: true,
+    includeDriver: true
+  });
   const [logisticsOrder, setLogisticsOrder] = useState<any>(null);
   const [logisticsForm, setLogisticsForm] = useState({
     deliveryType: 'self_delivery',
@@ -112,6 +124,7 @@ export default function App() {
     setLegalDocs(json.legalDocuments || {});
     if (json.settings?.layoutConfig) setLayoutCfg(json.settings.layoutConfig);
     if (json.settings?.dispatchConfig) setAutoDispatch(Boolean(json.settings.dispatchConfig.autoDispatchEnabled));
+    if (json.settings?.orderExportConfig) setExportCfg(json.settings.orderExportConfig);
     if (json.securityInfo) {
       setSecForm((prev) => ({ ...prev, require2FA: Boolean(json.securityInfo.require2FA) }));
     }
@@ -882,9 +895,14 @@ export default function App() {
                 <h2 className="text-base font-bold">订单明细管理、一键导出打印与物流/专车配置（共 {data?.orders?.length || 0} 笔）</h2>
                 <div className="text-xs text-[#475569] mt-0.5">客户可在官网「查订单/物流」实时查看以下发货状态与自配送车辆位置</div>
               </div>
-              <button onClick={exportOrdersCsv} className="px-5 py-2.5 rounded-full bg-[#111111] text-white text-sm font-semibold cursor-pointer">
-                ↓ 一键导出订单明细 (Excel/CSV)
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => setExportCfgOpen(true)} className="px-4 py-2.5 rounded-full border border-[#9E784B] text-[#9E784B] text-sm font-semibold cursor-pointer">
+                  ⚙️ 配置抬头 / 发货与收款单位
+                </button>
+                <button onClick={exportOrdersCsv} className="px-5 py-2.5 rounded-full bg-[#111111] text-white text-sm font-semibold cursor-pointer">
+                  ↓ 一键导出订单明细 (Excel/CSV)
+                </button>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -1758,45 +1776,69 @@ export default function App() {
         </div>
       )}
 
-      {/* 一键打印 A4 订单明细单弹窗 */}
+      {/* 一键打印 A4 订单明细单弹窗（严格按自定义抬头、发货/收款单位、收货人、货物明细与司机资料渲染） */}
       {printOrder && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-8 space-y-5 shadow-2xl">
-            <div className="flex items-start justify-between border-b-2 border-[#111111] pb-4">
+          <div className="bg-white rounded-2xl max-w-3xl w-full p-8 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between border-b-2 border-[#111111] pb-4 gap-4">
               <div>
-                <div className="text-xl font-bold tracking-widest">AIKSTAR 极简家具</div>
-                <div className="text-sm text-[#475569]">生产、发货与白手套安装签收明细单</div>
+                <div className="text-xl font-bold tracking-wider">{exportCfg.headerTitle}</div>
+                {exportCfg.includeSender && <div className="text-sm text-[#334155] mt-1">发货单位：{exportCfg.senderCompany}</div>}
+                {exportCfg.includePayee && <div className="text-sm text-[#334155]">收款单位：{exportCfg.payeeCompany}</div>}
               </div>
-              <div className="text-right text-xs font-mono">
+              <div className="text-right text-xs font-mono shrink-0">
                 <div>订单号：{printOrder.orderNo}</div>
-                <div>日期：{printOrder.createdAt}</div>
+                <div>下单日期：{printOrder.createdAt}</div>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3 text-sm bg-[#FAF9F6] p-4 rounded-xl">
-              <div>客户姓名：<b>{printOrder.customerName}</b></div>
-              <div>联系电话：{printOrder.userPhone}</div>
-              <div className="col-span-2">配送地址：{printOrder.shippingAddress}</div>
-              <div>收款通道：{printOrder.payChannel}</div>
-              <div>当前节点：<b>{printOrder.productionNode}</b></div>
-            </div>
-            <table className="w-full text-sm border border-[#E2DDD4]">
-              <thead className="bg-[#F6F5F2]">
-                <tr>
-                  <th className="p-2.5 border text-left">商品与高定规格</th>
-                  <th className="p-2.5 border text-center">数量</th>
-                  <th className="p-2.5 border text-right">金额</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(printOrder.items || []).map((it: any, idx: number) => (
-                  <tr key={idx}>
-                    <td className="p-2.5 border"><b>{it.productTitle}</b><div className="text-xs text-[#475569]">{it.specSummary}</div></td>
-                    <td className="p-2.5 border text-center">{it.qty}</td>
-                    <td className="p-2.5 border text-right font-bold">¥{it.unitPrice?.toLocaleString()}</td>
+
+            {exportCfg.includeConsignee && (
+              <div className="grid grid-cols-2 gap-3 text-sm bg-[#FAF9F6] p-4 rounded-xl border border-[#E5E0D6]">
+                <div>收货人姓名：<b>{printOrder.customerName}</b></div>
+                <div>联系电话：{printOrder.userPhone}</div>
+                <div className="col-span-2">收货地址：{printOrder.shippingAddress}</div>
+                <div>收款通道：{printOrder.payChannel}</div>
+                <div>当前生产/交付节点：<b>{printOrder.productionNode}</b></div>
+              </div>
+            )}
+
+            {exportCfg.includeItems && (
+              <table className="w-full text-sm border border-[#E2DDD4]">
+                <thead className="bg-[#F6F5F2]">
+                  <tr>
+                    <th className="p-2.5 border text-left">货物明细与高定规格</th>
+                    <th className="p-2.5 border text-center">数量</th>
+                    <th className="p-2.5 border text-right">金额</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(printOrder.items || []).map((it: any, idx: number) => (
+                    <tr key={idx}>
+                      <td className="p-2.5 border"><b>{it.productTitle}</b><div className="text-xs text-[#475569]">{it.specSummary}</div></td>
+                      <td className="p-2.5 border text-center">{it.qty}</td>
+                      <td className="p-2.5 border text-right font-bold">¥{it.unitPrice?.toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+
+            {exportCfg.includeDriver && (
+              <div className="p-4 rounded-xl bg-[#F6F5F2] border border-[#E5E0D6] text-sm space-y-1">
+                <div className="font-bold">送货司机与配送资料</div>
+                {printOrder.logistics?.deliveryType === 'self_delivery' && printOrder.vehicle ? (
+                  <div>
+                    企业自配专车：<b>{printOrder.vehicle.plateNumber}</b> · 送货司机：<b>{printOrder.vehicle.driverName}</b>（{printOrder.vehicle.driverPhone}）· 车型：{printOrder.vehicle.vehicleType}
+                  </div>
+                ) : (
+                  <div>
+                    第三方大件物流：<b>{printOrder.logistics?.carrierName || '待指定'}</b> · 运单号：<b className="font-mono">{printOrder.logistics?.trackingNo || '-'}</b>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="text-xs text-[#475569]">{exportCfg.footerNote}</div>
             <div className="flex justify-between items-center text-sm pt-2">
               <div>客户验收签字：_______________________</div>
               <div className="text-base font-bold">订单总额：¥{printOrder.totalAmount?.toLocaleString()}（应付 ¥{printOrder.payableAmount?.toLocaleString()}）</div>
@@ -1805,6 +1847,66 @@ export default function App() {
               <button type="button" onClick={() => setPrintOrder(null)} className="px-5 py-2 rounded-full border cursor-pointer">关闭</button>
               <button type="button" onClick={() => window.print()} className="px-6 py-2 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">
                 🖨️ 立即打印订单明细单
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 订单导出与打印抬头/单位自定义配置弹窗 */}
+      {exportCfgOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">配置订单导出与打印抬头 / 单位 / 字段</h3>
+              <button type="button" onClick={() => setExportCfgOpen(false)} className="text-[#475569] cursor-pointer">✕</button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-[#475569] mb-1">单据抬头标题</label>
+                <input value={exportCfg.headerTitle || ''} onChange={(e) => setExportCfg({ ...exportCfg, headerTitle: e.target.value })} className="w-full px-3.5 py-2 rounded-xl border border-[#CBD5E1]" />
+              </div>
+              <div>
+                <label className="block text-xs text-[#475569] mb-1">发货单位名称</label>
+                <input value={exportCfg.senderCompany || ''} onChange={(e) => setExportCfg({ ...exportCfg, senderCompany: e.target.value })} className="w-full px-3.5 py-2 rounded-xl border border-[#CBD5E1]" />
+              </div>
+              <div>
+                <label className="block text-xs text-[#475569] mb-1">收款单位名称</label>
+                <input value={exportCfg.payeeCompany || ''} onChange={(e) => setExportCfg({ ...exportCfg, payeeCompany: e.target.value })} className="w-full px-3.5 py-2 rounded-xl border border-[#CBD5E1]" />
+              </div>
+              <div>
+                <label className="block text-xs text-[#475569] mb-1">单据底部签收与质保说明</label>
+                <input value={exportCfg.footerNote || ''} onChange={(e) => setExportCfg({ ...exportCfg, footerNote: e.target.value })} className="w-full px-3.5 py-2 rounded-xl border border-[#CBD5E1]" />
+              </div>
+              <div className="pt-2">
+                <div className="text-xs font-bold text-[#334155] mb-2">勾选导出 CSV 与打印单据包含的板块：</div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
+                  {[
+                    { k: 'includeConsignee', label: '收货人信息' },
+                    { k: 'includeItems', label: '货物明细规格' },
+                    { k: 'includePayee', label: '收款单位与金额' },
+                    { k: 'includeSender', label: '发货单位' },
+                    { k: 'includeDriver', label: '送货司机资料' }
+                  ].map((f) => (
+                    <label key={f.k} className="flex items-center gap-2 p-2 rounded-lg bg-[#FAF9F6] cursor-pointer">
+                      <input type="checkbox" checked={Boolean(exportCfg[f.k])} onChange={(e) => setExportCfg({ ...exportCfg, [f.k]: e.target.checked })} />
+                      <span>{f.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-3 pt-2">
+              <button type="button" onClick={() => setExportCfgOpen(false)} className="px-5 py-2.5 rounded-full border cursor-pointer">取消</button>
+              <button
+                type="button"
+                onClick={() => {
+                  saveSettings({ orderExportConfig: exportCfg });
+                  setExportCfgOpen(false);
+                }}
+                className="flex-1 py-2.5 rounded-full bg-[#111111] text-white font-semibold cursor-pointer"
+              >
+                保存导出与打印模板配置
               </button>
             </div>
           </div>

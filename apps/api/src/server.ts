@@ -159,6 +159,17 @@ const runtimeSettings = {
   dispatchConfig: {
     autoDispatchEnabled: true
   },
+  orderExportConfig: {
+    headerTitle: 'Aikstar 极简家具 — 生产、发货与安装签收明细单',
+    senderCompany: '艾克星极简家居科技有限公司（佛山顺德乐从中心仓）',
+    payeeCompany: '艾克星极简家居科技有限公司',
+    footerNote: '请核对货物外包装完好及配件齐全后签收；主体框架 3 年质保，服务热线 400-888-2026',
+    includeConsignee: true,
+    includeItems: true,
+    includePayee: true,
+    includeSender: true,
+    includeDriver: true
+  },
   smsConfig: {
     activeProvider: (process.env.SMS_PROVIDER as SmsConfig['activeProvider']) || 'huawei',
     backupProvider: 'third_party',
@@ -558,6 +569,79 @@ app.post('/api/leads', (req, res) => {
   });
 });
 
+// ==================== 3.6 客户端会员登录 / 注册与个人订单中心（大厂标准） ====================
+const customerUsers = new Map<string, { phone: string; name: string; passwordHash?: string; level: string; createdAt: string }>([
+  ['13800138001', { phone: '13800138001', name: '陈先生', passwordHash: hashPwd('123456'), level: '尊享高定会员', createdAt: '2026-12-01 10:00:00' }],
+  ['13928886612', { phone: '13928886612', name: '林女士', passwordHash: hashPwd('123456'), level: '黑金会员', createdAt: '2026-12-05 14:20:00' }]
+]);
+const customerSessions = new Map<string, { phone: string; name: string; level: string; expiresAt: number }>();
+
+app.post('/api/auth/login-sms', (req, res) => {
+  const { phone, smsCode, name } = req.body || {};
+  if (!phone || !/^1\d{10}$/.test(String(phone))) {
+    return res.status(400).json({ ok: false, message: '请输入正确的 11 位手机号码' });
+  }
+  if (!smsCode || !verifySmsCode(String(phone), 'login', String(smsCode))) {
+    return res.status(400).json({ ok: false, message: '短信验证码错误或已过期（请点击获取验证码）' });
+  }
+  let user = customerUsers.get(String(phone));
+  if (!user) {
+    user = { phone: String(phone), name: String(name || `Aikstar会员${String(phone).slice(-4)}`), level: '新注册会员', createdAt: nowStr() };
+    customerUsers.set(String(phone), user);
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  customerSessions.set(token, { phone: user.phone, name: user.name, level: user.level, expiresAt: Date.now() + 7 * 24 * 3600 * 1000 });
+  res.json({ ok: true, token, user: { phone: maskPhone(user.phone), rawPhone: user.phone, name: user.name, level: user.level } });
+});
+
+app.post('/api/auth/login-password', (req, res) => {
+  const { phone, password, isRegister, name } = req.body || {};
+  if (!phone || !/^1\d{10}$/.test(String(phone)) || !password || String(password).length < 6) {
+    return res.status(400).json({ ok: false, message: '请输入正确手机号及至少 6 位密码' });
+  }
+  const pStr = String(phone);
+  let user = customerUsers.get(pStr);
+  if (isRegister) {
+    if (user) return res.status(400).json({ ok: false, message: '该手机号已注册，请直接登录' });
+    user = { phone: pStr, name: String(name || `Aikstar会员${pStr.slice(-4)}`), passwordHash: hashPwd(String(password)), level: '新注册会员', createdAt: nowStr() };
+    customerUsers.set(pStr, user);
+  } else {
+    if (!user || user.passwordHash !== hashPwd(String(password))) {
+      return res.status(401).json({ ok: false, message: '手机号或密码错误' });
+    }
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  customerSessions.set(token, { phone: user.phone, name: user.name, level: user.level, expiresAt: Date.now() + 7 * 24 * 3600 * 1000 });
+  res.json({ ok: true, token, user: { phone: maskPhone(user.phone), rawPhone: user.phone, name: user.name, level: user.level } });
+});
+
+app.get('/api/user/orders', (req, res) => {
+  const auth = req.headers.authorization || '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const sess = token ? customerSessions.get(token) : undefined;
+  if (!sess || Date.now() > sess.expiresAt) {
+    return res.status(401).json({ ok: false, message: '请先登录您的 Aikstar 账号查看订单' });
+  }
+  const myOrders = ordersStore
+    .filter((o) => o.userPhone === sess.phone)
+    .map((o) => ({
+      ...o,
+      userPhone: maskPhone(o.userPhone),
+      vehicle: o.logistics.vehicleId ? driverVehiclesStore.find((v) => v.id === o.logistics.vehicleId) : null,
+      exportConfig: runtimeSettings.orderExportConfig
+    }));
+  const myLeads = crmLeads
+    .filter((l) => l.phone === sess.phone)
+    .map((l) => ({ ...l, phone: maskPhone(l.phone) }));
+
+  res.json({
+    ok: true,
+    user: { phone: maskPhone(sess.phone), name: sess.name, level: sess.level },
+    orders: myOrders,
+    leads: myLeads
+  });
+});
+
 // 客户端公开查询自己的订单、物流状态与自配送车辆实时定位
 app.get('/api/orders/track', (req, res) => {
   const query = String(req.query.q || '').trim();
@@ -920,29 +1004,47 @@ app.post('/api/admin/vehicles', requireAdminAuth, (req, res) => {
   res.json({ ok: true, vehicle: v, message: '司机与车辆资料已添加' });
 });
 
-// 后台一键导出订单明细 CSV (Excel 可直接打开)
+// 后台一键导出订单明细 CSV (支持自定义抬头、发货单位、收款单位、收货人、货物明细与送货司机资料)
 app.get('/api/admin/orders/export-csv', requireAdminAuth, (_req, res) => {
-  const header = ['订单号', '下单时间', '客户姓名', '联系电话', '收货地址', '来源端', '收款模式', '订单总额', '应付金额', '收款渠道', '生产节点', '配送方式', '快递公司/车牌', '运单号/司机'];
+  const cfg = runtimeSettings.orderExportConfig;
+  const cols: string[] = ['订单号', '下单时间', '生产交付节点'];
+  if (cfg.includeSender) cols.push('发货单位');
+  if (cfg.includePayee) cols.push('收款单位', '收款渠道', '订单总额(元)', '应付金额(元)');
+  if (cfg.includeConsignee) cols.push('收货人姓名', '收货人电话', '收货地址');
+  if (cfg.includeItems) cols.push('货物明细与高定规格');
+  if (cfg.includeDriver) cols.push('配送方式', '快递公司/车牌号', '运单号/送货司机与电话', '车辆实时位置');
+
+  const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = ordersStore.map((o) => {
     const v = o.logistics.vehicleId ? driverVehiclesStore.find((x) => x.id === o.logistics.vehicleId) : null;
-    return [
-      o.orderNo,
-      o.createdAt,
-      o.customerName,
-      o.userPhone,
-      `"${(o.shippingAddress || '').replace(/"/g, '""')}"`,
-      o.channelSource,
-      o.orderMode === 'custom_deposit' ? '30%定制预付定金' : '全款',
-      o.totalAmount,
-      o.payableAmount,
-      o.payChannel,
-      o.productionNode,
-      o.logistics.deliveryType === 'self_delivery' ? '企业自配送专车' : '第三方大件物流',
-      o.logistics.deliveryType === 'self_delivery' ? (v?.plateNumber || '-') : (o.logistics.carrierName || '-'),
-      o.logistics.deliveryType === 'self_delivery' ? (v ? `${v.driverName} ${v.driverPhone}` : '-') : (o.logistics.trackingNo || '-')
-    ].join(',');
+    const line: any[] = [o.orderNo, o.createdAt, o.productionNode];
+    if (cfg.includeSender) line.push(esc(cfg.senderCompany));
+    if (cfg.includePayee) line.push(esc(cfg.payeeCompany), o.payChannel, o.totalAmount, o.payableAmount);
+    if (cfg.includeConsignee) line.push(esc(o.customerName), o.userPhone, esc(o.shippingAddress));
+    if (cfg.includeItems) {
+      const itemsText = (o.items || []).map((it) => `${it.productTitle}(${it.specSummary})x${it.qty}`).join(' ; ');
+      line.push(esc(itemsText));
+    }
+    if (cfg.includeDriver) {
+      const isSelf = o.logistics.deliveryType === 'self_delivery';
+      line.push(
+        isSelf ? '企业自配送专车' : '第三方大件物流',
+        esc(isSelf ? (v?.plateNumber || '-') : (o.logistics.carrierName || '-')),
+        esc(isSelf ? (v ? `${v.driverName} ${v.driverPhone}` : '-') : (o.logistics.trackingNo || '-')),
+        esc(isSelf ? (v?.currentLocation || '-') : (o.logistics.estimatedArrival || '-'))
+      );
+    }
+    return line.join(',');
   });
-  const csv = '\uFEFF' + [header.join(','), ...rows].join('\n');
+
+  const csvLines = [
+    esc(cfg.headerTitle),
+    `导出时间,${nowStr()},发货单位,${esc(cfg.senderCompany)},收款单位,${esc(cfg.payeeCompany)}`,
+    cols.join(','),
+    ...rows,
+    esc(cfg.footerNote)
+  ];
+  const csv = '\uFEFF' + csvLines.join('\n');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="aikstar-orders-${Date.now()}.csv"`);
   res.send(csv);
@@ -1142,7 +1244,7 @@ app.put('/api/admin/legal/:type', requireAdminAuth, (req, res) => {
 
 // 保存系统动态域名、品牌版权、支付开关、短信配置
 app.put('/api/admin/settings', requireAdminAuth, (req, res) => {
-  const { domainConfig, brandInfo, paymentConfig, smsConfig, dispatchConfig } = req.body || {};
+  const { domainConfig, brandInfo, paymentConfig, smsConfig, dispatchConfig, orderExportConfig } = req.body || {};
   if (domainConfig) Object.assign(runtimeSettings.domainConfig, domainConfig);
   if (brandInfo) Object.assign(runtimeSettings.brandInfo, brandInfo);
   if (paymentConfig) {
@@ -1151,6 +1253,7 @@ app.put('/api/admin/settings', requireAdminAuth, (req, res) => {
   }
   if (smsConfig) Object.assign(runtimeSettings.smsConfig, smsConfig);
   if (dispatchConfig) Object.assign(runtimeSettings.dispatchConfig, dispatchConfig);
+  if (orderExportConfig) Object.assign(runtimeSettings.orderExportConfig, orderExportConfig);
 
   addAudit(
     (req as any).adminUser.username,
