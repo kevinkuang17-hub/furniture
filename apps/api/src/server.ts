@@ -111,7 +111,7 @@ const distributions = [
     size: '3.8 MB',
     forceUpdate: false,
     downloadCount: 3620,
-    releaseNotes: '对标林氏木业小程序：视频逛逛挂载商品、高定选配、可开关微信支付下单、一键分享太阳码海报。'
+    releaseNotes: '极简家居全渠道小程序：视频逛逛挂载商品、高定选配、可开关微信支付下单、一键分享太阳码海报。'
   },
   {
     platform: 'h5',

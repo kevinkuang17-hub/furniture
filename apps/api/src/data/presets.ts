@@ -361,7 +361,7 @@ export const PRESET_PRODUCTS: PresetProduct[] = [
   {
     id: 13, skuCode: 'AK-PK-013', slug: 'whole-house-minimal-package-19800',
     title: '「轻享极简」两室两厅 16 件套整家套餐',
-    subtitle: '对标林氏整家高性价比爆款 · 客厅+餐厅+主卧+次卧成品全配齐',
+    subtitle: '高性价比整家极简爆款 · 客厅+餐厅+主卧+次卧成品全配齐',
     spaceCode: 'whole_house', spaceName: '全屋定制', styleCode: 'modern_minimal', styleName: '现代极简',
     categoryName: '整屋套餐', mode: 'package', basePrice: 19800, priceUnit: '全套', depositRate: 0.3,
     coverImage: REAL_MINIMALIST_PHOTOS.livingHero,
