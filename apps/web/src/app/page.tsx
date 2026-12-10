@@ -552,7 +552,7 @@ export default function HomePage() {
             <a href="#exhibition" className="hover:opacity-75">产品展览馆</a>
             <a href="#designers" className="hover:opacity-75">设计师天团</a>
             <a href="#partners" className="hover:opacity-75">合作伙伴</a>
-            <a href="#contact" className="hover:opacity-75">联系方式</a>
+            <Link href="/orders" className="hover:opacity-75">查订单/物流</Link>
             <button type="button" onClick={() => setDownloadModalOpen(true)} className="hover:opacity-75 cursor-pointer">下载 App</button>
           </nav>
 

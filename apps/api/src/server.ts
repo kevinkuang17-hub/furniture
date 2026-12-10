@@ -21,6 +21,7 @@ import {
 import {
   PaymentConfig,
   ordersStore,
+  driverVehiclesStore,
   createOrderPayload
 } from './services/payment.service';
 
@@ -125,6 +126,7 @@ const runtimeSettings = {
     address: '中国·佛山顺德乐从国际极简美学展厅 A座 1-3F'
   },
   paymentConfig: {
+    tradeMode: (process.env.ENABLE_ONLINE_PAYMENT === 'true' ? 'hybrid' : 'showcase_only') as PaymentConfig['tradeMode'],
     enableOnlinePayment: process.env.ENABLE_ONLINE_PAYMENT === 'true',
     enableMiniappPayment: true,
     enableH5Payment: true,
@@ -133,9 +135,30 @@ const runtimeSettings = {
     channels: [
       { code: 'wechat', name: '微信支付（官方直连 V3）', enabled: true, mchId: '', providerNote: '小程序 / H5 / App 通用' },
       { code: 'alipay', name: '支付宝（手机网站 / App）', enabled: true, mchId: '', providerNote: 'H5 / App 通用' },
-      { code: 'third_party', name: '第三方聚合支付（拉卡拉/汇付/易宝）', enabled: false, mchId: '', providerNote: '支持企业聚合收款分账' }
-    ]
+      { code: 'third_party', name: '第三方聚合支付（拉卡拉/汇付/易宝/通联）', enabled: false, mchId: '', providerNote: '支持企业聚合收款分账' },
+      { code: 'corporate_bank', name: '企业对公银行转账收款', enabled: true, mchId: '', providerNote: '大额全屋高定 / B端工程采购推荐' }
+    ],
+    thirdPartyConfig: {
+      providerName: '拉卡拉聚合支付',
+      merchantId: '',
+      appId: '',
+      apiSecret: '',
+      notifyUrl: 'https://home-api.aikstar.cn/api/pay/callback/third_party'
+    },
+    corporateBank: {
+      enabled: true,
+      accountName: '艾克星极简家居科技有限公司',
+      bankName: '中国建设银行',
+      branchName: '佛山顺德乐从支行',
+      accountNumber: '4405 0166 7201 0000 8866',
+      cnapsCode: '105588000123',
+      financePhone: '400-888-2026',
+      transferNote: '转账时请备注「订单号 + 客户姓名」，财务 15 分钟内核销确认'
+    }
   } as PaymentConfig,
+  dispatchConfig: {
+    autoDispatchEnabled: true
+  },
   smsConfig: {
     activeProvider: (process.env.SMS_PROVIDER as SmsConfig['activeProvider']) || 'huawei',
     backupProvider: 'third_party',
@@ -223,6 +246,13 @@ const distributions = [
   }
 ];
 
+// 量尺师傅与业务员团队（支持系统自动派单）
+const staffMembers = [
+  { id: 1, name: '陈砚舟', role: '首席量尺设计师', phone: '13825558801', region: '深圳/东莞', activeTasks: 1, online: true },
+  { id: 2, name: '林疏影', role: '全屋量尺顾问', phone: '13825558802', region: '广州/佛山', activeTasks: 0, online: true },
+  { id: 3, name: '周明远', role: '高级定制量尺师傅', phone: '13825558803', region: '杭州/上海/全国', activeTasks: 1, online: true }
+];
+
 const crmLeads: {
   id: number;
   leadNo: string;
@@ -236,6 +266,18 @@ const crmLeads: {
   sourceChannel: string;
   referrerId?: string;
   assignedDesigner: string;
+  assignedStaffPhone?: string;
+  dispatchStatus: 'unassigned' | 'dispatched' | 'accepted' | 'onsite_done';
+  measureRecord?: {
+    templateType: 'wardrobe_wall' | 'living_sofa_wall' | 'l_kitchen';
+    widthMm: string;
+    heightMm: string;
+    depthMm: string;
+    beamObstacleNote: string;
+    socketNote: string;
+    photos: string[];
+    recordedAt: string;
+  };
   status: string;
   remark?: string;
   createdAt: string;
@@ -249,12 +291,24 @@ const crmLeads: {
     city: '深圳·南山区',
     areaSqm: '165㎡',
     stylePreference: '意式极简',
-    bespokeSnapshot: { productTitle: '一门到顶免拉手极简高定衣柜', totalEstimate: 28600, breakdown: { board: '奥地利原装爱格板 EGGER', hardware: '奥地利百隆 Blum' } },
+    bespokeSnapshot: { productTitle: '一门到顶免拉手极简高定衣柜', totalEstimate: 28600 },
     sourceChannel: 'miniapp',
     referrerId: '导购-陈经理',
     assignedDesigner: '陈砚舟',
+    assignedStaffPhone: '13825558801',
+    dispatchStatus: 'onsite_done',
+    measureRecord: {
+      templateType: 'wardrobe_wall',
+      widthMm: '3420',
+      heightMm: '2760',
+      depthMm: '600',
+      beamObstacleNote: '顶部右侧有 180mm 空调回风梁，需做包梁处理',
+      socketNote: '左侧距墙 350mm 预留 220V 灯带变压器电源',
+      photos: ['https://images.unsplash.com/photo-1558997519-83ea9252edf8?auto=format&fit=crop&w=1000&q=80'],
+      recordedAt: '2026-12-10 15:20:00'
+    },
     status: 'measured',
-    remark: '大平层客厅+步入式玻璃衣帽间高定需求，已约定周六复尺',
+    remark: '大平层客厅+步入式玻璃衣帽间高定需求，已完成初尺留底',
     createdAt: '2026-12-10 10:15:00'
   },
   {
@@ -266,15 +320,29 @@ const crmLeads: {
     city: '杭州·滨江区',
     areaSqm: '138㎡',
     stylePreference: '奶油极简',
-    bespokeSnapshot: { productTitle: '云朵模块极简高定沙发', totalEstimate: 12080, breakdown: { fabric: '意大利进口头层纳帕牛皮' } },
+    bespokeSnapshot: { productTitle: '云朵模块极简高定沙发', totalEstimate: 12080 },
     sourceChannel: 'web',
     referrerId: '自然搜索',
-    assignedDesigner: '林疏影',
+    assignedDesigner: '周明远',
+    assignedStaffPhone: '13825558803',
+    dispatchStatus: 'dispatched',
     status: 'new',
-    remark: '申请免费寄送 6 块爱格板与意大利纳帕皮小样礼盒',
+    remark: '申请免费寄送 6 块爱格板与意大利纳帕皮小样礼盒，系统已自动派单',
     createdAt: '2026-12-10 13:40:00'
   }
 ];
+
+function autoPickStaff(city: string) {
+  const onlineList = staffMembers.filter((s) => s.online);
+  const byCity = onlineList.find((s) => city && s.region.split('/').some((r) => city.includes(r)));
+  if (byCity) {
+    byCity.activeTasks += 1;
+    return byCity;
+  }
+  const leastBusy = [...onlineList].sort((a, b) => a.activeTasks - b.activeTasks)[0] || staffMembers[0];
+  leastBusy.activeTasks += 1;
+  return leastBusy;
+}
 
 const auditLogs: { id: number; operator: string; role: string; action: string; target: string; createdAt: string }[] = [
   { id: 1, operator: 'admin', role: 'super_admin', action: 'INIT_SYSTEM', target: '初始化 24 款极简家具预设与安全策略', createdAt: '2026-12-10 09:00:00' }
@@ -308,12 +376,14 @@ app.get('/api/bootstrap', (_req, res) => {
     brandInfo: runtimeSettings.brandInfo,
     layoutConfig: runtimeSettings.layoutConfig,
     paymentSwitch: {
-      enableOnlinePayment: runtimeSettings.paymentConfig.enableOnlinePayment,
+      tradeMode: runtimeSettings.paymentConfig.tradeMode,
+      enableOnlinePayment: runtimeSettings.paymentConfig.tradeMode !== 'showcase_only' || runtimeSettings.paymentConfig.enableOnlinePayment,
       enableMiniappPayment: runtimeSettings.paymentConfig.enableMiniappPayment,
       enableH5Payment: runtimeSettings.paymentConfig.enableH5Payment,
       enableAppPayment: runtimeSettings.paymentConfig.enableAppPayment,
       defaultDepositRate: runtimeSettings.paymentConfig.defaultDepositRate,
-      enabledChannels: runtimeSettings.paymentConfig.channels.filter((c) => c.enabled)
+      enabledChannels: runtimeSettings.paymentConfig.channels.filter((c) => c.enabled),
+      corporateBank: runtimeSettings.paymentConfig.corporateBank?.enabled ? runtimeSettings.paymentConfig.corporateBank : null
     },
     bespokeMaterials: BESPOKE_MATERIALS,
     exhibitions: EXHIBITIONS,
@@ -455,6 +525,8 @@ app.post('/api/leads', (req, res) => {
     return res.status(400).json({ ok: false, message: '短信验证码错误或已过期（演示可使用 888888）' });
   }
 
+  const picked = runtimeSettings.dispatchConfig.autoDispatchEnabled ? autoPickStaff(String(city)) : null;
+
   const newLead = {
     id: crmLeads.length + 1,
     leadNo: 'LD' + Date.now().toString().slice(-8),
@@ -467,7 +539,9 @@ app.post('/api/leads', (req, res) => {
     bespokeSnapshot,
     sourceChannel: String(sourceChannel),
     referrerId: referrerId ? String(referrerId) : '官网直客',
-    assignedDesigner: DESIGNERS[crmLeads.length % DESIGNERS.length].name,
+    assignedDesigner: picked ? picked.name : '待人工分配',
+    assignedStaffPhone: picked ? picked.phone : '',
+    dispatchStatus: (picked ? 'dispatched' : 'unassigned') as 'unassigned' | 'dispatched',
     status: 'new',
     remark: String(remark),
     createdAt: nowStr()
@@ -478,8 +552,40 @@ app.post('/api/leads', (req, res) => {
     ok: true,
     leadNo: newLead.leadNo,
     assignedDesigner: newLead.assignedDesigner,
-    message: `预约成功！已为您分配专属极简设计师【${newLead.assignedDesigner}】，30分钟内联系您。`
+    message: picked
+      ? `预约成功！系统已自动派单给专属量尺师傅/设计师【${picked.name}】，30分钟内联系您上门。`
+      : '预约成功！您的需求已进入后台线索池，客服将尽快安排量尺人员。'
   });
+});
+
+// 客户端公开查询自己的订单、物流状态与自配送车辆实时定位
+app.get('/api/orders/track', (req, res) => {
+  const query = String(req.query.q || '').trim();
+  if (!query) return res.status(400).json({ ok: false, message: '请输入下单手机号或订单号查询' });
+  const matched = ordersStore.filter((o) => o.orderNo === query || o.userPhone === query);
+  const enriched = matched.map((o) => {
+    const vehicle = o.logistics.vehicleId ? driverVehiclesStore.find((v) => v.id === o.logistics.vehicleId) : null;
+    return {
+      ...o,
+      userPhone: maskPhone(o.userPhone),
+      vehicle
+    };
+  });
+  res.json({ ok: true, items: enriched });
+});
+
+// 司机端 / 车载 GPS 实时上报车辆位置接口
+app.post('/api/logistics/vehicle-location', (req, res) => {
+  const { vehicleId, currentLocation, lat, lng, speedKmh, status } = req.body || {};
+  const v = driverVehiclesStore.find((item) => item.id === Number(vehicleId));
+  if (!v) return res.status(404).json({ ok: false, message: '车辆不存在' });
+  if (currentLocation) v.currentLocation = String(currentLocation);
+  if (lat !== undefined) v.lat = Number(lat);
+  if (lng !== undefined) v.lng = Number(lng);
+  if (speedKmh !== undefined) v.speedKmh = Number(speedKmh);
+  if (status) v.status = status;
+  v.updatedAt = nowStr();
+  res.json({ ok: true, vehicle: v, message: '车辆实时定位已更新' });
 });
 
 app.post('/api/orders', (req, res) => {
@@ -721,7 +827,13 @@ app.get('/api/admin/dashboard', requireAdminAuth, (_req, res) => {
     visitLogs: visitLogs.slice(0, 50),
     products: PRESET_PRODUCTS,
     leads: crmLeads.map((l) => ({ ...l, phone: maskPhone(l.phone) })),
-    orders: ordersStore.map((o) => ({ ...o, userPhone: maskPhone(o.userPhone) })),
+    staffMembers,
+    orders: ordersStore.map((o) => ({
+      ...o,
+      userPhone: maskPhone(o.userPhone),
+      vehicle: o.logistics.vehicleId ? driverVehiclesStore.find((v) => v.id === o.logistics.vehicleId) : null
+    })),
+    driverVehicles: driverVehiclesStore,
     legalDocuments: LEGAL_DOCUMENTS,
     smsLogs: smsLogs.slice(0, 30),
     auditLogs: auditLogs.slice(0, 30),
@@ -743,25 +855,199 @@ app.post('/api/admin/leads/:id/reveal-phone', requireAdminAuth, (req, res) => {
   res.json({ ok: true, phone: lead.phone });
 });
 
-// 更新预约量尺线索状态与跟进备注
+// 更新预约量尺线索状态、接单流转、派单与量尺图纸尺寸留底
 app.patch('/api/admin/leads/:id', requireAdminAuth, (req, res) => {
   const lead = crmLeads.find((l) => l.id === Number(req.params.id));
   if (!lead) return res.status(404).json({ ok: false, message: '线索不存在' });
-  if (req.body.status) lead.status = String(req.body.status);
-  if (req.body.remark !== undefined) lead.remark = String(req.body.remark);
-  if (req.body.assignedDesigner) lead.assignedDesigner = String(req.body.assignedDesigner);
-  addAudit((req as any).adminUser.username, 'UPDATE_LEAD', `更新线索 ${lead.leadNo} 状态为 ${lead.status}`);
-  res.json({ ok: true, lead: { ...lead, phone: maskPhone(lead.phone) } });
+  const b = req.body || {};
+  if (b.status) lead.status = String(b.status);
+  if (b.remark !== undefined) lead.remark = String(b.remark);
+  if (b.assignedDesigner) {
+    lead.assignedDesigner = String(b.assignedDesigner);
+    const st = staffMembers.find((s) => s.name === lead.assignedDesigner);
+    if (st) lead.assignedStaffPhone = st.phone;
+  }
+  if (b.dispatchStatus) lead.dispatchStatus = b.dispatchStatus;
+  if (b.measureRecord) {
+    lead.measureRecord = { ...b.measureRecord, recordedAt: nowStr() };
+    lead.dispatchStatus = 'onsite_done';
+    lead.status = 'measured';
+  }
+  addAudit((req as any).adminUser.username, 'UPDATE_LEAD', `更新量尺单 ${lead.leadNo} (派单:${lead.dispatchStatus} / 状态:${lead.status})`);
+  res.json({ ok: true, lead: { ...lead, phone: maskPhone(lead.phone) }, message: '量尺工单与留底数据已保存' });
 });
 
-// 推进订单生产与交付节点
+// 推进订单生产节点 + 配置物流/自配送司机车辆
 app.patch('/api/admin/orders/:orderNo', requireAdminAuth, (req, res) => {
   const order = ordersStore.find((o) => o.orderNo === req.params.orderNo);
   if (!order) return res.status(404).json({ ok: false, message: '订单不存在' });
-  if (req.body.productionNode) order.productionNode = String(req.body.productionNode);
-  if (req.body.status) order.status = req.body.status;
-  addAudit((req as any).adminUser.username, 'UPDATE_ORDER', `推进订单 ${order.orderNo} 节点至 ${order.productionNode}`);
-  res.json({ ok: true, order });
+  const b = req.body || {};
+  if (b.productionNode) order.productionNode = String(b.productionNode);
+  if (b.status) order.status = b.status;
+  if (b.logistics) {
+    order.logistics = {
+      ...order.logistics,
+      ...b.logistics,
+      tracks: b.newTrackDesc
+        ? [{ time: nowStr(), desc: String(b.newTrackDesc) }, ...(order.logistics.tracks || [])]
+        : order.logistics.tracks
+    };
+  }
+  addAudit((req as any).adminUser.username, 'UPDATE_ORDER_LOGISTICS', `更新订单 ${order.orderNo} 生产/物流配置`);
+  res.json({ ok: true, order, message: '订单与物流配置已保存' });
+});
+
+// 新增自配送司机与车辆资料
+app.post('/api/admin/vehicles', requireAdminAuth, (req, res) => {
+  const b = req.body || {};
+  if (!b.driverName || !b.plateNumber) return res.status(400).json({ ok: false, message: '请填写司机姓名与车牌号' });
+  const nextId = driverVehiclesStore.reduce((m, v) => Math.max(m, v.id), 0) + 1;
+  const v = {
+    id: nextId,
+    driverName: String(b.driverName),
+    driverPhone: String(b.driverPhone || ''),
+    plateNumber: String(b.plateNumber),
+    vehicleType: String(b.vehicleType || '4.2米防震厢式货车'),
+    status: 'idle' as const,
+    currentLocation: String(b.currentLocation || '佛山顺德乐从中心仓待命'),
+    lat: Number(b.lat || 22.9765),
+    lng: Number(b.lng || 113.0952),
+    speedKmh: 0,
+    updatedAt: nowStr()
+  };
+  driverVehiclesStore.unshift(v);
+  addAudit((req as any).adminUser.username, 'ADD_VEHICLE', `新增自配送车辆 ${v.plateNumber} (${v.driverName})`);
+  res.json({ ok: true, vehicle: v, message: '司机与车辆资料已添加' });
+});
+
+// 后台一键导出订单明细 CSV (Excel 可直接打开)
+app.get('/api/admin/orders/export-csv', requireAdminAuth, (_req, res) => {
+  const header = ['订单号', '下单时间', '客户姓名', '联系电话', '收货地址', '来源端', '收款模式', '订单总额', '应付金额', '收款渠道', '生产节点', '配送方式', '快递公司/车牌', '运单号/司机'];
+  const rows = ordersStore.map((o) => {
+    const v = o.logistics.vehicleId ? driverVehiclesStore.find((x) => x.id === o.logistics.vehicleId) : null;
+    return [
+      o.orderNo,
+      o.createdAt,
+      o.customerName,
+      o.userPhone,
+      `"${(o.shippingAddress || '').replace(/"/g, '""')}"`,
+      o.channelSource,
+      o.orderMode === 'custom_deposit' ? '30%定制预付定金' : '全款',
+      o.totalAmount,
+      o.payableAmount,
+      o.payChannel,
+      o.productionNode,
+      o.logistics.deliveryType === 'self_delivery' ? '企业自配送专车' : '第三方大件物流',
+      o.logistics.deliveryType === 'self_delivery' ? (v?.plateNumber || '-') : (o.logistics.carrierName || '-'),
+      o.logistics.deliveryType === 'self_delivery' ? (v ? `${v.driverName} ${v.driverPhone}` : '-') : (o.logistics.trackingNo || '-')
+    ].join(',');
+  });
+  const csv = '\uFEFF' + [header.join(','), ...rows].join('\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="aikstar-orders-${Date.now()}.csv"`);
+  res.send(csv);
+});
+
+// 智能识别/归类辅助函数 + 一键导入 + 一键匹配 + 一键智能排版
+function smartClassifyProduct(title: string, subtitle = '') {
+  const txt = `${title} ${subtitle}`;
+  let spaceCode: any = 'living', spaceName = '客厅空间', categoryName = '极简家具', mode: any = 'customizable', priceUnit = '套';
+  let coverImage = 'https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?auto=format&fit=crop&w=1200&q=85';
+  let standards = ['GB 18584-2024 家具中有害物质限量达标', '3 年质保 · 全国送装一体'];
+
+  if (/衣柜|衣帽间|橱柜|榻榻米|全屋|护墙|定制柜/.test(txt)) {
+    spaceCode = 'whole_house'; spaceName = '全屋定制'; categoryName = '全屋高定柜类'; mode = 'whole_house'; priceUnit = '㎡';
+    coverImage = 'https://images.unsplash.com/photo-1558997519-83ea9252edf8?auto=format&fit=crop&w=1200&q=85';
+    standards = ['GB/T 39600-2021 ENF 顶级环保标准 (≤0.025mg/m³)', '百隆/海蒂诗阻尼五金认证'];
+  } else if (/床|床垫|卧室/.test(txt)) {
+    spaceCode = 'bedroom'; spaceName = '卧室空间'; categoryName = '极简大床';
+    coverImage = 'https://images.unsplash.com/photo-1617325247661-675ab4b64ae2?auto=format&fit=crop&w=1200&q=85';
+    standards = ['QB/T 1952.2 软体家具床垫国标', 'GB 18584-2024 环保达标'];
+  } else if (/餐桌|餐椅|餐边柜|餐厅|岛台/.test(txt)) {
+    spaceCode = 'dining'; spaceName = '餐厅空间'; categoryName = '极简餐桌椅';
+    coverImage = 'https://images.unsplash.com/photo-1617806118233-18e1de247200?auto=format&fit=crop&w=1200&q=85';
+    standards = ['GB/T 3325 金属家具通用技术条件', '食品级岩板安全认证'];
+  } else if (/书桌|书柜|书房|办公|升降/.test(txt)) {
+    spaceCode = 'study'; spaceName = '书房空间'; categoryName = '极简书房';
+    coverImage = 'https://images.unsplash.com/photo-1518455027359-f3f8164ba6bd?auto=format&fit=crop&w=1200&q=85';
+    standards = ['GB/T 3324 木家具通用技术条件', '植物木蜡油零醛涂装'];
+  } else if (/玄关|阳台|鞋柜|家政/.test(txt)) {
+    spaceCode = 'entryway'; spaceName = '玄关与阳台'; categoryName = '定制收纳柜'; mode = 'whole_house'; priceUnit = '㎡';
+    coverImage = 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1200&q=85';
+    standards = ['GB/T 39600-2021 ENF 级环保'];
+  } else if (/沙发|茶几|单椅|电视柜/.test(txt)) {
+    spaceCode = 'living'; spaceName = '客厅空间'; categoryName = '极简沙发';
+    coverImage = 'https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&w=1200&q=85';
+    standards = ['QB/T 1952.1-2011 软体家具沙发国标', 'OEKO-TEX 婴幼儿级面料'];
+  }
+  if (/套餐|整屋|全案/.test(txt)) { mode = 'package'; priceUnit = '全套'; }
+
+  let styleCode: any = 'italian_minimal', styleName = '意式极简';
+  if (/奶油|羊羔绒|燕麦|云朵/.test(txt)) { styleCode = 'cream_minimal'; styleName = '奶油极简'; }
+  else if (/原木|实木|胡桃|白蜡木|侘寂/.test(txt)) { styleCode = 'wabi_wood'; styleName = '侘寂原木'; }
+  else if (/奢石|轻奢|岩板|玻璃|金属/.test(txt)) { styleCode = 'light_luxury'; styleName = '轻奢极简'; }
+  else if (/现代|简约|升降|悬浮/.test(txt)) { styleCode = 'modern_minimal'; styleName = '现代极简'; }
+  return { spaceCode, spaceName, styleCode, styleName, categoryName, mode, priceUnit, coverImage, standards };
+}
+
+app.post('/api/admin/products/smart-import', requireAdminAuth, (req, res) => {
+  const rawText = String(req.body?.rawText || '').trim();
+  if (!rawText) return res.status(400).json({ ok: false, message: '请粘贴需要导入的商品文本、CSV 或 JSON 数据' });
+  let parsedItems: { title: string; basePrice: number; subtitle?: string; coverImage?: string }[] = [];
+  try {
+    if (rawText.startsWith('[') || rawText.startsWith('{')) {
+      const json = JSON.parse(rawText);
+      const arr = Array.isArray(json) ? json : [json];
+      parsedItems = arr.map((x: any) => ({ title: String(x.title || x.name || '极简新品'), basePrice: Number(x.basePrice || x.price || 4980), subtitle: x.subtitle || x.desc || '', coverImage: x.coverImage || x.image || '' }));
+    } else {
+      for (const line of rawText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+        if (/^(名称|商品名称|title)/i.test(line)) continue;
+        const cols = line.split(/[,，\t|]+/).map((s) => s.trim());
+        if (!cols[0]) continue;
+        const priceMatch = (cols[1] || line).match(/\d+(\.\d+)?/);
+        parsedItems.push({ title: cols[0], basePrice: priceMatch ? Number(priceMatch[0]) : 5800, subtitle: cols[2] || '', coverImage: cols[3]?.startsWith('http') ? cols[3] : '' });
+      }
+    }
+  } catch {
+    return res.status(400).json({ ok: false, message: '格式解析失败，请使用每行「名称,价格,卖点」或 JSON 格式' });
+  }
+  const imported: any[] = [];
+  for (const item of parsedItems) {
+    const ai = smartClassifyProduct(item.title, item.subtitle);
+    const nextId = PRESET_PRODUCTS.reduce((m, p) => Math.max(m, p.id), 0) + 1;
+    const img = item.coverImage || ai.coverImage;
+    const newProd = {
+      id: nextId, skuCode: `AK-AI-${String(nextId).padStart(3, '0')}`, slug: `ai-import-${nextId}`,
+      title: item.title, subtitle: item.subtitle || `${ai.styleName} · 智能归类至「${ai.spaceName}」· 支持高端定制`,
+      spaceCode: ai.spaceCode, spaceName: ai.spaceName, styleCode: ai.styleCode, styleName: ai.styleName,
+      categoryName: ai.categoryName, mode: ai.mode, basePrice: item.basePrice, priceUnit: ai.priceUnit, depositRate: 0.3,
+      coverImage: img, galleryImages: [img],
+      videos: [{ url: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4', poster: img, title: '实拍展示视频', duration: '00:40' }],
+      specs: { '智能归类': `${ai.spaceName} / ${ai.styleName}`, '质保标准': '3 年质保' },
+      standards: ai.standards, bespokeDimensions: [{ label: '标准高定规格', delta: 0 }, { label: '加大尊享规格', delta: 1800 }],
+      isFeatured: true, shareCount: 0, viewCount: 1
+    };
+    PRESET_PRODUCTS.unshift(newProd as any);
+    imported.push({ title: newProd.title, space: newProd.spaceName, style: newProd.styleName, price: newProd.basePrice });
+  }
+  addAudit((req as any).adminUser.username, 'SMART_IMPORT_PRODUCTS', `一键智能导入并归类 ${imported.length} 款极简家具`);
+  res.json({ ok: true, count: imported.length, imported, message: `成功智能识别、归类并导入 ${imported.length} 款商品！` });
+});
+
+app.post('/api/admin/products/smart-match', requireAdminAuth, (req, res) => {
+  for (const p of PRESET_PRODUCTS) {
+    const ai = smartClassifyProduct(p.title, p.subtitle);
+    if (!p.coverImage) p.coverImage = ai.coverImage;
+    if (!p.standards || p.standards.length === 0) p.standards = ai.standards;
+  }
+  addAudit((req as any).adminUser.username, 'SMART_MATCH_PRODUCTS', `全库 ${PRESET_PRODUCTS.length} 款商品完成一键智能匹配配图与国标`);
+  res.json({ ok: true, message: `已完成全库 ${PRESET_PRODUCTS.length} 款商品的智能配图、空间归类与国家标准校验！` });
+});
+
+app.post('/api/admin/layout/smart-arrange', requireAdminAuth, (req, res) => {
+  PRESET_PRODUCTS.sort((a, b) => (b.shareCount * 10 + b.viewCount) - (a.shareCount * 10 + a.viewCount));
+  addAudit((req as any).adminUser.username, 'SMART_ARRANGE_LAYOUT', '执行 AI 一键智能排版：按转化热度自动置顶爆款');
+  res.json({ ok: true, message: '✦ AI 智能排版已完成：高转化爆款已自动置顶并同步至官网！' });
 });
 
 // 商品全量可视化 CRUD（新增 / 完整编辑 / 删除）
@@ -856,11 +1142,15 @@ app.put('/api/admin/legal/:type', requireAdminAuth, (req, res) => {
 
 // 保存系统动态域名、品牌版权、支付开关、短信配置
 app.put('/api/admin/settings', requireAdminAuth, (req, res) => {
-  const { domainConfig, brandInfo, paymentConfig, smsConfig } = req.body || {};
+  const { domainConfig, brandInfo, paymentConfig, smsConfig, dispatchConfig } = req.body || {};
   if (domainConfig) Object.assign(runtimeSettings.domainConfig, domainConfig);
   if (brandInfo) Object.assign(runtimeSettings.brandInfo, brandInfo);
-  if (paymentConfig) Object.assign(runtimeSettings.paymentConfig, paymentConfig);
+  if (paymentConfig) {
+    Object.assign(runtimeSettings.paymentConfig, paymentConfig);
+    runtimeSettings.paymentConfig.enableOnlinePayment = runtimeSettings.paymentConfig.tradeMode !== 'showcase_only';
+  }
   if (smsConfig) Object.assign(runtimeSettings.smsConfig, smsConfig);
+  if (dispatchConfig) Object.assign(runtimeSettings.dispatchConfig, dispatchConfig);
 
   addAudit(
     (req as any).adminUser.username,

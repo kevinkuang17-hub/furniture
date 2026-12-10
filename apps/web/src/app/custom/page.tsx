@@ -22,7 +22,7 @@ export default function BespokeStudioPage() {
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
-  const [payChannel, setPayChannel] = useState<'wechat' | 'alipay' | 'third_party'>('wechat');
+  const [payChannel, setPayChannel] = useState<'wechat' | 'alipay' | 'third_party' | 'corporate_bank'>('wechat');
   const [resultMsg, setResultMsg] = useState('');
 
   useEffect(() => {
@@ -265,21 +265,45 @@ export default function BespokeStudioPage() {
               </div>
 
               {paymentEnabled && (
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-[#666]">选择收款通道：</span>
-                  {[
-                    { code: 'wechat', label: '微信支付' },
-                    { code: 'alipay', label: '支付宝' },
-                    { code: 'third_party', label: '第三方聚合收款' }
-                  ].map((ch) => (
-                    <button
-                      key={ch.code}
-                      onClick={() => setPayChannel(ch.code as any)}
-                      className={`px-3 py-1 rounded-lg border ${payChannel === ch.code ? 'border-[#181818] bg-[#F6F5F2] font-semibold' : 'border-[#DDD]'}`}
-                    >
-                      {ch.label}
-                    </button>
-                  ))}
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="text-[#475569] font-medium">选择收款通道：</span>
+                    {[
+                      { code: 'wechat', label: '微信支付' },
+                      { code: 'alipay', label: '支付宝' },
+                      { code: 'third_party', label: '第三方聚合收款' },
+                      { code: 'corporate_bank', label: '企业对公银行转账' }
+                    ].map((ch) => (
+                      <button
+                        key={ch.code}
+                        onClick={() => setPayChannel(ch.code as any)}
+                        className={`px-3 py-1.5 rounded-lg border cursor-pointer ${payChannel === ch.code ? 'border-[#111111] bg-[#F6F5F2] font-bold' : 'border-[#DDD]'}`}
+                      >
+                        {ch.label}
+                      </button>
+                    ))}
+                  </div>
+                  {payChannel === 'corporate_bank' && bootstrap?.paymentSwitch?.corporateBank && (
+                    <div className="p-4 rounded-xl bg-[#FAF5EE] border border-[#E6D5BC] text-xs space-y-1">
+                      <div className="font-bold text-[#111111]">企业对公银行收款信息</div>
+                      <div>开户户名：<b>{bootstrap.paymentSwitch.corporateBank.accountName}</b></div>
+                      <div>开户银行：{bootstrap.paymentSwitch.corporateBank.bankName}（{bootstrap.paymentSwitch.corporateBank.branchName}）</div>
+                      <div className="flex items-center gap-2">
+                        <span>对公账号：<b className="font-mono">{bootstrap.paymentSwitch.corporateBank.accountNumber}</b></span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(bootstrap.paymentSwitch.corporateBank.accountNumber);
+                            alert('已复制企业对公银行账号！');
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#111111] text-white cursor-pointer"
+                        >
+                          一键复制
+                        </button>
+                      </div>
+                      <div className="text-[#7A5930]">{bootstrap.paymentSwitch.corporateBank.transferNote}</div>
+                    </div>
+                  )}
                 </div>
               )}
 

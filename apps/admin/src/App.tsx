@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 
-type Tab = 'bi' | 'layout' | 'products' | 'leads' | 'orders' | 'distribution' | 'legal_brand' | 'payment_sms' | 'security';
+type Tab = 'bi' | 'layout' | 'products' | 'leads' | 'orders' | 'vehicles' | 'distribution' | 'legal_brand' | 'payment_sms' | 'security' | 'manual';
 
 export default function App() {
   // 登录与 2FA 状态
@@ -40,9 +40,39 @@ export default function App() {
     sections: []
   });
 
-  // 商品可视化编辑/新建弹窗
+  // 商品可视化编辑/新建 & 一键智能导入弹窗
   const [prodModalOpen, setProdModalOpen] = useState(false);
   const [editingProd, setEditingProd] = useState<any>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+
+  // 量尺图纸与尺寸留底弹窗
+  const [measureModalLead, setMeasureModalLead] = useState<any>(null);
+  const [measureForm, setMeasureForm] = useState({
+    templateType: 'wardrobe_wall',
+    widthMm: '3400',
+    heightMm: '2750',
+    depthMm: '600',
+    beamObstacleNote: '',
+    socketNote: '',
+    photoUrl: ''
+  });
+
+  // 订单打印明细弹窗 & 物流/自配送司机配置弹窗
+  const [printOrder, setPrintOrder] = useState<any>(null);
+  const [logisticsOrder, setLogisticsOrder] = useState<any>(null);
+  const [logisticsForm, setLogisticsForm] = useState({
+    deliveryType: 'self_delivery',
+    carrierName: '德邦大件物流',
+    trackingNo: '',
+    vehicleId: 1,
+    estimatedArrival: '预计明日 18:00 前送达并安装',
+    newTrackDesc: ''
+  });
+
+  // 新增自配送车辆表单 & 自动派单开关
+  const [newVehicle, setNewVehicle] = useState({ driverName: '', driverPhone: '', plateNumber: '', vehicleType: '4.2米防震厢式货车', currentLocation: '佛山顺德中心仓待命' });
+  const [autoDispatch, setAutoDispatch] = useState(true);
 
   // 修改密码/2FA手机与开关表单
   const [secForm, setSecForm] = useState({ oldPassword: '', newPassword: '', adminPhone: '', require2FA: false });
@@ -81,6 +111,7 @@ export default function App() {
     setSmsCfg(json.settings?.smsConfig || {});
     setLegalDocs(json.legalDocuments || {});
     if (json.settings?.layoutConfig) setLayoutCfg(json.settings.layoutConfig);
+    if (json.settings?.dispatchConfig) setAutoDispatch(Boolean(json.settings.dispatchConfig.autoDispatchEnabled));
     if (json.securityInfo) {
       setSecForm((prev) => ({ ...prev, require2FA: Boolean(json.securityInfo.require2FA) }));
     }
@@ -278,6 +309,146 @@ export default function App() {
     loadDashboard();
   }
 
+  async function handleSmartImport(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/admin/products/smart-import', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ rawText: importText })
+    });
+    const json = await res.json();
+    showToast(json.message || '智能导入完成');
+    if (json.ok) {
+      setImportModalOpen(false);
+      setImportText('');
+      loadDashboard();
+    }
+  }
+
+  async function handleSmartMatch() {
+    const res = await fetch('/api/admin/products/smart-match', { method: 'POST', headers: authHeaders() });
+    const json = await res.json();
+    showToast(json.message || '一键智能匹配完成');
+    loadDashboard();
+  }
+
+  async function handleSmartArrange() {
+    const res = await fetch('/api/admin/layout/smart-arrange', { method: 'POST', headers: authHeaders() });
+    const json = await res.json();
+    showToast(json.message || 'AI 智能排版完成');
+    loadDashboard();
+  }
+
+  function shareLeadToStaff(l: any) {
+    const text = `【Aikstar 量尺派单通知】单号：${l.leadNo}\n客户：${l.customerName}（请登录后台查明文电话）\n地址/面积：${l.city || '-'} ${l.areaSqm || '-'}\n风格需求：${l.stylePreference}\n指派师傅：${l.assignedDesigner}\n备注：${l.remark || '请尽快联系客户预约上门量尺并拍照留底'}`;
+    navigator.clipboard?.writeText(text);
+    showToast(`已复制工单 ${l.leadNo} 派单文案，可直接粘贴发微信给业务员/师傅！`);
+  }
+
+  async function acceptLeadOrder(l: any) {
+    await fetch(`/api/admin/leads/${l.id}`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ dispatchStatus: 'accepted', status: 'contacted' })
+    });
+    showToast(`师傅【${l.assignedDesigner}】已确认接单，请及时联系客户上门`);
+    loadDashboard();
+  }
+
+  async function saveMeasureDrawing(e: React.FormEvent) {
+    e.preventDefault();
+    if (!measureModalLead) return;
+    const res = await fetch(`/api/admin/leads/${measureModalLead.id}`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        measureRecord: {
+          templateType: measureForm.templateType,
+          widthMm: measureForm.widthMm,
+          heightMm: measureForm.heightMm,
+          depthMm: measureForm.depthMm,
+          beamObstacleNote: measureForm.beamObstacleNote,
+          socketNote: measureForm.socketNote,
+          photos: measureForm.photoUrl ? [measureForm.photoUrl] : (measureModalLead.measureRecord?.photos || [])
+        }
+      })
+    });
+    const json = await res.json();
+    showToast(json.message || '量尺图纸与尺寸已留底归档');
+    setMeasureModalLead(null);
+    loadDashboard();
+  }
+
+  async function exportOrdersCsv() {
+    const res = await fetch('/api/admin/orders/export-csv', { headers: { Authorization: `Bearer ${token}` } });
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `aikstar-orders-${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('已导出订单明细 CSV（Excel 可直接打开）');
+  }
+
+  async function saveOrderLogistics(e: React.FormEvent) {
+    e.preventDefault();
+    if (!logisticsOrder) return;
+    const res = await fetch(`/api/admin/orders/${logisticsOrder.orderNo}`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        logistics: {
+          deliveryType: logisticsForm.deliveryType,
+          shippingStatus: 'in_transit',
+          carrierName: logisticsForm.carrierName,
+          trackingNo: logisticsForm.trackingNo,
+          vehicleId: logisticsForm.deliveryType === 'self_delivery' ? Number(logisticsForm.vehicleId) : undefined,
+          estimatedArrival: logisticsForm.estimatedArrival
+        },
+        newTrackDesc: logisticsForm.newTrackDesc
+      })
+    });
+    const json = await res.json();
+    showToast(json.message || '物流与配送信息已更新');
+    setLogisticsOrder(null);
+    loadDashboard();
+  }
+
+  async function handleAddVehicle(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/admin/vehicles', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify(newVehicle)
+    });
+    const json = await res.json();
+    showToast(json.message || '已添加车辆');
+    if (json.ok) {
+      setNewVehicle({ driverName: '', driverPhone: '', plateNumber: '', vehicleType: '4.2米防震厢式货车', currentLocation: '佛山顺德中心仓待命' });
+      loadDashboard();
+    }
+  }
+
+  async function simulateVehicleMove(v: any) {
+    const nextLat = Number((v.lat + (Math.random() - 0.4) * 0.015).toFixed(4));
+    const nextLng = Number((v.lng + (Math.random() - 0.4) * 0.015).toFixed(4));
+    await fetch('/api/logistics/vehicle-location', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        vehicleId: v.id,
+        lat: nextLat,
+        lng: nextLng,
+        speedKmh: Math.floor(35 + Math.random() * 25),
+        status: 'delivering',
+        currentLocation: `实时行驶中（GPS ${nextLat}, ${nextLng}）`
+      })
+    });
+    showToast(`车辆 ${v.plateNumber} 实时 GPS 坐标已刷新`);
+    loadDashboard();
+  }
+
   // ==================== 登录 + 二次认证（2FA）大厂左右分栏高定保护页 ====================
   if (!token) {
     return (
@@ -461,17 +632,19 @@ export default function App() {
           <div className="text-base font-bold tracking-[0.18em]">AIKSTAR ADMIN</div>
           <div className="text-xs text-white/70 mt-1">极简家具全渠道运营中台</div>
         </div>
-        <nav className="mt-5 space-y-1 text-sm flex-1">
+        <nav className="mt-5 space-y-1 text-sm flex-1 overflow-y-auto">
           {[
             { id: 'bi', label: 'BI 驾驶舱与访问日志' },
             { id: 'layout', label: '官网可视化装修与换肤' },
-            { id: 'products', label: '极简商品自定义管理' },
-            { id: 'leads', label: '预约量尺与高定线索 CRM' },
-            { id: 'orders', label: '在线订单与交付管理' },
+            { id: 'products', label: '极简商品智能管理' },
+            { id: 'leads', label: '量尺派单与图纸留底' },
+            { id: 'orders', label: '订单打印导出与物流' },
+            { id: 'vehicles', label: '自配司机与车辆定位' },
             { id: 'distribution', label: '全端应用与分发下载' },
             { id: 'legal_brand', label: '版权 / 隐私 / 协议管理' },
-            { id: 'payment_sms', label: '收款开关 / 短信 / 域名' },
-            { id: 'security', label: '密码 2FA 与审计日志' }
+            { id: 'payment_sms', label: '收款模式 / 对公 / 短信' },
+            { id: 'security', label: '密码 2FA 与审计日志' },
+            { id: 'manual', label: '📖 后台使用手册' }
           ].map((item) => (
             <button
               key={item.id}
@@ -579,67 +752,112 @@ export default function App() {
           </div>
         )}
 
-        {/* 2. 预约量尺与高定线索 CRM（完整相关信息展示） */}
+        {/* 2. 预约量尺自动派单、分享师傅与图纸留底 CRM */}
         {tab === 'leads' && (
           <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold">预约量尺 / 高定小样 / 招商线索完整档案（共 {data?.leads?.length || 0} 条）</h2>
-              <span className="text-xs text-[#9E784B] font-medium">默认脱敏保护 · 点击「查看明文」自动记录审计日志</span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold">预约量尺自动派单、分享师傅与图纸尺寸留底（共 {data?.leads?.length || 0} 条）</h2>
+                <div className="text-xs text-[#475569] mt-0.5">支持一键分享工单给业务员/师傅、接单流转、按标准图纸填写毫米尺寸与现场拍照留底</div>
+              </div>
+              <label className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FAF5EE] border border-[#E6D5BC] text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoDispatch}
+                  onChange={(e) => {
+                    setAutoDispatch(e.target.checked);
+                    saveSettings({ dispatchConfig: { autoDispatchEnabled: e.target.checked } });
+                  }}
+                />
+                <span>{autoDispatch ? '✦ 智能自动派单：已开启' : '智能自动派单：已关闭'}</span>
+              </label>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="border-b border-[#EFECE7] text-[#555]">
+                <thead className="border-b border-[#EFECE7] text-[#475569]">
                   <tr>
                     <th className="py-2.5 pr-3">单号 / 预约时间</th>
-                    <th className="py-2.5 pr-3">业务类型 / 来源</th>
                     <th className="py-2.5 pr-3">客户与手机号</th>
                     <th className="py-2.5 pr-3">城市 / 面积 / 风格</th>
-                    <th className="py-2.5 pr-3">高定方案与备注</th>
-                    <th className="py-2.5 pr-3">设计师</th>
-                    <th className="py-2.5">跟进状态</th>
+                    <th className="py-2.5 pr-3">派单师傅与接单状态</th>
+                    <th className="py-2.5 pr-3">量尺图纸与尺寸留底</th>
+                    <th className="py-2.5">快捷操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F2EFE9]">
                   {(data?.leads || []).map((l: any) => (
-                    <tr key={l.id} className="align-top">
+                    <tr key={l.id} className="align-top hover:bg-[#FAF9F6]">
                       <td className="py-3 pr-3">
-                        <div className="font-mono font-semibold">{l.leadNo}</div>
-                        <div className="text-[#666] mt-0.5">{l.createdAt}</div>
+                        <div className="font-mono font-bold">{l.leadNo}</div>
+                        <div className="text-[#475569] mt-0.5">{l.createdAt}</div>
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded bg-[#FAF5EE] text-[#9E784B]">{l.leadType}</span>
                       </td>
                       <td className="py-3 pr-3">
-                        <span className="px-2 py-0.5 rounded bg-[#FAF5EE] text-[#9E784B] font-medium">{l.leadType}</span>
-                        <div className="text-[#666] mt-1">端：{l.sourceChannel} / {l.referrerId || '直客'}</div>
-                      </td>
-                      <td className="py-3 pr-3">
-                        <div className="font-semibold">{l.customerName}</div>
+                        <div className="font-bold">{l.customerName}</div>
                         <div className="flex items-center gap-1.5 mt-0.5">
                           <span className="font-mono">{revealedPhones[l.id] || l.phone}</span>
                           {!revealedPhones[l.id] && (
-                            <button onClick={() => revealLeadPhone(l.id)} className="text-[#9E784B] underline cursor-pointer">
-                              看明文
-                            </button>
+                            <button onClick={() => revealLeadPhone(l.id)} className="text-[#9E784B] underline cursor-pointer">看明文</button>
                           )}
                         </div>
                       </td>
                       <td className="py-3 pr-3">
-                        <div>{l.city || '-'} · {l.areaSqm || '-'}</div>
-                        <div className="text-[#666] mt-0.5">风格：{l.stylePreference}</div>
+                        <div className="font-medium">{l.city || '-'} · {l.areaSqm || '-'}</div>
+                        <div className="text-[#475569]">风格：{l.stylePreference}</div>
+                      </td>
+                      <td className="py-3 pr-3 space-y-1">
+                        <div className="font-bold">{l.assignedDesigner}</div>
+                        <span className="inline-block px-2 py-0.5 rounded bg-[#F2EFE9] text-[#111]">
+                          {l.dispatchStatus === 'onsite_done' ? '已上门留底' : l.dispatchStatus === 'accepted' ? '师傅已接单' : l.dispatchStatus === 'dispatched' ? '已自动派单' : '待派单'}
+                        </span>
                       </td>
                       <td className="py-3 pr-3 max-w-xs">
-                        {l.bespokeSnapshot?.productTitle && (
-                          <div className="font-medium text-[#111]">
-                            {l.bespokeSnapshot.productTitle}（估价 ¥{l.bespokeSnapshot.totalEstimate?.toLocaleString()}）
+                        {l.measureRecord ? (
+                          <div className="space-y-1">
+                            <div className="font-semibold text-green-700">✓ 已留底：{l.measureRecord.widthMm}×{l.measureRecord.heightMm}×{l.measureRecord.depthMm}mm</div>
+                            <div className="text-[#475569]">{l.measureRecord.beamObstacleNote || '无梁柱避让'}</div>
+                            {l.measureRecord.photos?.[0] && (
+                              <img
+                                src={l.measureRecord.photos[0]}
+                                alt="量尺实拍"
+                                onClick={() => setLightbox({ title: `${l.leadNo} 现场量尺拍照留底`, subtitle: `尺寸：${l.measureRecord.widthMm}×${l.measureRecord.heightMm}×${l.measureRecord.depthMm}mm`, images: l.measureRecord.photos, index: 0 })}
+                                className="w-16 h-12 rounded object-cover border cursor-zoom-in mt-1"
+                              />
+                            )}
                           </div>
+                        ) : (
+                          <span className="text-[#64748B]">待上门测量留底</span>
                         )}
-                        <div className="text-[#555] mt-0.5">{l.remark || '无额外备注'}</div>
                       </td>
-                      <td className="py-3 pr-3 font-medium">{l.assignedDesigner}</td>
-                      <td className="py-3">
-                        <select
-                          value={l.status}
-                          onChange={(e) => updateLeadStatus(l.id, e.target.value)}
-                          className="px-2 py-1 rounded-lg border border-[#DDD] bg-white text-xs"
-                        >
+                      <td className="py-3 space-y-1.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button onClick={() => shareLeadToStaff(l)} className="px-2.5 py-1 rounded-lg border border-[#9E784B] text-[#9E784B] font-medium cursor-pointer">
+                            分享给师傅
+                          </button>
+                          {l.dispatchStatus !== 'accepted' && l.dispatchStatus !== 'onsite_done' && (
+                            <button onClick={() => acceptLeadOrder(l)} className="px-2.5 py-1 rounded-lg bg-[#111111] text-white cursor-pointer">
+                              确认接单
+                            </button>
+                          )}
+                          <button
+                            onClick={() => {
+                              setMeasureModalLead(l);
+                              setMeasureForm({
+                                templateType: l.measureRecord?.templateType || 'wardrobe_wall',
+                                widthMm: l.measureRecord?.widthMm || '3400',
+                                heightMm: l.measureRecord?.heightMm || '2750',
+                                depthMm: l.measureRecord?.depthMm || '600',
+                                beamObstacleNote: l.measureRecord?.beamObstacleNote || '',
+                                socketNote: l.measureRecord?.socketNote || '',
+                                photoUrl: l.measureRecord?.photos?.[0] || ''
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#9E784B] text-white font-medium cursor-pointer"
+                          >
+                            录入量尺图纸
+                          </button>
+                        </div>
+                        <select value={l.status} onChange={(e) => updateLeadStatus(l.id, e.target.value)} className="px-2 py-1 rounded-lg border border-[#CBD5E1] bg-white">
                           <option value="new">待联系</option>
                           <option value="contacted">已联系</option>
                           <option value="measured">已上门量尺</option>
@@ -656,57 +874,91 @@ export default function App() {
           </div>
         )}
 
-        {/* 3. 在线订单与生产交付完整信息 */}
+        {/* 3. 在线订单导出打印与物流配置 */}
         {tab === 'orders' && (
           <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
-            <h2 className="text-sm font-bold">小程序 / H5 / 官网下单完整详情与工厂生产追踪（共 {data?.orders?.length || 0} 笔）</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold">订单明细管理、一键导出打印与物流/专车配置（共 {data?.orders?.length || 0} 笔）</h2>
+                <div className="text-xs text-[#475569] mt-0.5">客户可在官网「查订单/物流」实时查看以下发货状态与自配送车辆位置</div>
+              </div>
+              <button onClick={exportOrdersCsv} className="px-5 py-2.5 rounded-full bg-[#111111] text-white text-sm font-semibold cursor-pointer">
+                ↓ 一键导出订单明细 (Excel/CSV)
+              </button>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
-                <thead className="border-b border-[#EFECE7] text-[#555]">
+                <thead className="border-b border-[#EFECE7] text-[#475569]">
                   <tr>
                     <th className="py-2.5 pr-3">订单号 / 下单时间</th>
-                    <th className="py-2.5 pr-3">来源端 / 模式</th>
                     <th className="py-2.5 pr-3">客户 / 收货地址</th>
-                    <th className="py-2.5 pr-3">商品与定制规格明细</th>
+                    <th className="py-2.5 pr-3">商品与定制规格</th>
                     <th className="py-2.5 pr-3">总额 / 应付 / 通道</th>
-                    <th className="py-2.5">工厂交付节点</th>
+                    <th className="py-2.5 pr-3">配送物流 / 关联司机</th>
+                    <th className="py-2.5">操作</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F2EFE9]">
                   {(data?.orders || []).map((o: any) => (
-                    <tr key={o.orderNo} className="align-top">
+                    <tr key={o.orderNo} className="align-top hover:bg-[#FAF9F6]">
                       <td className="py-3 pr-3">
-                        <div className="font-mono font-semibold">{o.orderNo}</div>
-                        <div className="text-[#666] mt-0.5">下单：{o.createdAt}</div>
-                        {o.paidAt && <div className="text-green-700 mt-0.5">支付：{o.paidAt}</div>}
+                        <div className="font-mono font-bold">{o.orderNo}</div>
+                        <div className="text-[#475569] mt-0.5">{o.createdAt}</div>
                       </td>
                       <td className="py-3 pr-3">
-                        <div>{o.channelSource}</div>
-                        <div className="text-[#666] mt-0.5">{o.orderMode === 'custom_deposit' ? '30%定制预付定金' : '成品全款'}</div>
-                      </td>
-                      <td className="py-3 pr-3">
-                        <div className="font-semibold">{o.customerName} ({o.userPhone})</div>
-                        <div className="text-[#555] mt-0.5 max-w-[180px]">{o.shippingAddress || '未填地址'}</div>
+                        <div className="font-bold">{o.customerName} ({o.userPhone})</div>
+                        <div className="text-[#475569] mt-0.5 max-w-[190px]">{o.shippingAddress || '-'}</div>
                       </td>
                       <td className="py-3 pr-3 max-w-xs">
                         {(o.items || []).map((it: any, idx: number) => (
-                          <div key={idx} className="mb-1">
-                            <div className="font-medium">{it.productTitle} × {it.qty}</div>
-                            <div className="text-[#666]">{it.specSummary}</div>
+                          <div key={idx}>
+                            <div className="font-semibold">{it.productTitle} × {it.qty}</div>
+                            <div className="text-[#475569]">{it.specSummary}</div>
                           </div>
                         ))}
                       </td>
                       <td className="py-3 pr-3">
-                        <div>总额：¥{o.totalAmount?.toLocaleString()}</div>
-                        <div className="font-bold text-[#9E784B]">应付：¥{o.payableAmount?.toLocaleString()}</div>
-                        <div className="text-[#666]">通道：{o.payChannel}</div>
+                        <div>总：¥{o.totalAmount?.toLocaleString()}</div>
+                        <div className="font-bold text-[#9E784B]">付：¥{o.payableAmount?.toLocaleString()}</div>
+                        <div className="text-[#475569]">{o.payChannel}</div>
                       </td>
-                      <td className="py-3">
-                        <select
-                          value={o.productionNode}
-                          onChange={(e) => updateOrderNode(o.orderNo, e.target.value)}
-                          className="px-2 py-1 rounded-lg border border-[#DDD] bg-white text-xs"
-                        >
+                      <td className="py-3 pr-3">
+                        {o.logistics?.deliveryType === 'self_delivery' && o.vehicle ? (
+                          <div>
+                            <span className="px-2 py-0.5 rounded bg-[#111111] text-white">自配专车 {o.vehicle.plateNumber}</span>
+                            <div className="mt-1 font-medium">{o.vehicle.driverName} · {o.vehicle.driverPhone}</div>
+                            <div className="text-green-700 mt-0.5">📍 {o.vehicle.currentLocation}</div>
+                          </div>
+                        ) : (
+                          <div>
+                            <span className="px-2 py-0.5 rounded bg-[#F2EFE9]">{o.logistics?.carrierName || '第三方物流'}</span>
+                            <div className="font-mono mt-1">{o.logistics?.trackingNo || '待填单号'}</div>
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 space-y-1.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            onClick={() => {
+                              setLogisticsOrder(o);
+                              setLogisticsForm({
+                                deliveryType: o.logistics?.deliveryType || 'self_delivery',
+                                carrierName: o.logistics?.carrierName || '德邦大件物流',
+                                trackingNo: o.logistics?.trackingNo || '',
+                                vehicleId: o.logistics?.vehicleId || 1,
+                                estimatedArrival: o.logistics?.estimatedArrival || '预计明日送达并安装',
+                                newTrackDesc: ''
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#9E784B] text-white font-medium cursor-pointer"
+                          >
+                            配置物流/司机
+                          </button>
+                          <button onClick={() => setPrintOrder(o)} className="px-2.5 py-1 rounded-lg border border-[#111111] font-medium cursor-pointer">
+                            打印明细单
+                          </button>
+                        </div>
+                        <select value={o.productionNode} onChange={(e) => updateOrderNode(o.orderNo, e.target.value)} className="px-2 py-1 rounded-lg border border-[#CBD5E1] bg-white">
                           <option value="待确认图纸">待确认图纸</option>
                           <option value="选材开料中">选材开料中</option>
                           <option value="激光封边质检中">激光封边质检中</option>
@@ -720,6 +972,61 @@ export default function App() {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* 3.5 企业自配送司机资料与车辆实时定位监控 */}
+        {tab === 'vehicles' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-8 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+              <h2 className="text-base font-bold">企业自配送司机资料与车辆实时 GPS 定位追踪</h2>
+              <div className="space-y-4">
+                {(data?.driverVehicles || []).map((v: any) => (
+                  <div key={v.id} className="p-5 rounded-2xl bg-[#FAF9F6] border border-[#E5E0D6] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-3">
+                        <span className="px-3 py-1 rounded-lg bg-[#111111] text-white font-bold">{v.plateNumber}</span>
+                        <span className="font-bold text-base">{v.driverName}（{v.driverPhone}）</span>
+                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-100 text-green-800">
+                          {v.status === 'delivering' ? '配送行驶中' : '中心仓待命'}
+                        </span>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={() => simulateVehicleMove(v)} className="px-3.5 py-1.5 rounded-lg border border-[#9E784B] text-[#9E784B] font-medium cursor-pointer">
+                          刷新/模拟 GPS 定位
+                        </button>
+                        <a
+                          href={`https://uri.amap.com/marker?position=${v.lng},${v.lat}&name=${encodeURIComponent(`Aikstar专车 ${v.plateNumber}`)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3.5 py-1.5 rounded-lg bg-[#111111] text-white font-medium"
+                        >
+                          高德地图查看位置 →
+                        </a>
+                      </div>
+                    </div>
+                    <div className="text-sm text-[#334155]">车型：{v.vehicleType}</div>
+                    <div className="text-sm text-[#111111]">
+                      📍 实时位置：<b>{v.currentLocation}</b> · 坐标：<span className="font-mono">{v.lat}, {v.lng}</span> · 车速 <b>{v.speedKmh} km/h</b>（更新：{v.updatedAt}）
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <form onSubmit={handleAddVehicle} className="lg:col-span-4 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4 h-fit">
+              <h2 className="text-base font-bold">新增自配送司机与车辆资料</h2>
+              <div className="space-y-3">
+                <input required value={newVehicle.driverName} onChange={(e) => setNewVehicle({ ...newVehicle, driverName: e.target.value })} placeholder="司机姓名 *" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                <input required value={newVehicle.driverPhone} onChange={(e) => setNewVehicle({ ...newVehicle, driverPhone: e.target.value })} placeholder="司机手机号 *" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                <input required value={newVehicle.plateNumber} onChange={(e) => setNewVehicle({ ...newVehicle, plateNumber: e.target.value })} placeholder="车牌号（如 粤X·99A88）*" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                <input value={newVehicle.vehicleType} onChange={(e) => setNewVehicle({ ...newVehicle, vehicleType: e.target.value })} placeholder="车型与安装人员说明" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                <input value={newVehicle.currentLocation} onChange={(e) => setNewVehicle({ ...newVehicle, currentLocation: e.target.value })} placeholder="当前驻车/仓库位置" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+              </div>
+              <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">
+                + 添加司机与车辆
+              </button>
+            </form>
           </div>
         )}
 
@@ -843,10 +1150,21 @@ export default function App() {
         {tab === 'products' && (
           <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold">极简家具商品库自定义管理（共 {data?.products?.length || 0} 款 · 支持新增/改图/改价/删除）</h2>
-              <button type="button" onClick={openNewProductModal} className="px-4 py-2 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
-                + 新增自定义极简商品
-              </button>
+              <h2 className="text-base font-bold">极简家具商品库智能管理（共 {data?.products?.length || 0} 款）</h2>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => setImportModalOpen(true)} className="px-4 py-2 rounded-full bg-[#9E784B] text-white text-xs font-semibold cursor-pointer">
+                  ✦ 一键智能导入（自动归类/识别）
+                </button>
+                <button type="button" onClick={handleSmartMatch} className="px-4 py-2 rounded-full border border-[#9E784B] text-[#9E784B] text-xs font-semibold cursor-pointer">
+                  ✦ 一键匹配配图与国标
+                </button>
+                <button type="button" onClick={handleSmartArrange} className="px-4 py-2 rounded-full border border-[#111111] text-[#111111] text-xs font-semibold cursor-pointer">
+                  ✦ AI 智能排版
+                </button>
+                <button type="button" onClick={openNewProductModal} className="px-4 py-2 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
+                  + 新增商品
+                </button>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -1037,81 +1355,155 @@ export default function App() {
           </div>
         )}
 
-        {/* 7. 收款总开关 / 企业短信 / 动态域名 */}
+        {/* 7. 收款模式（纯展示/在线/第三方聚合/企业对公）+ 短信 + 动态域名 */}
         {tab === 'payment_sms' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold">收款总开关与通道</h2>
-                <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
-                  <input type="checkbox" checked={Boolean(payCfg.enableOnlinePayment)} onChange={(e) => setPayCfg({ ...payCfg, enableOnlinePayment: e.target.checked })} />
-                  <span>{payCfg.enableOnlinePayment ? '已开启' : '纯展示'}</span>
-                </label>
-              </div>
-              <div className="space-y-2">
-                {(payCfg.channels || []).map((ch: any, idx: number) => (
-                  <div key={ch.code} className="p-3 rounded-xl bg-[#FAF9F6] flex items-center justify-between text-xs">
-                    <div>
-                      <div className="font-semibold">{ch.name}</div>
-                      <div className="text-[#666]">{ch.providerNote}</div>
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* 收款模式与第三方聚合支付配置 */}
+              <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+                <h2 className="text-base font-bold">1. 收款模式总控与第三方聚合收款配置</h2>
+                <div>
+                  <label className="block text-[#334155] font-medium mb-1">当前业务收款模式</label>
+                  <select
+                    value={payCfg.tradeMode || 'showcase_only'}
+                    onChange={(e) => setPayCfg({ ...payCfg, tradeMode: e.target.value, enableOnlinePayment: e.target.value !== 'showcase_only' })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] bg-white font-semibold"
+                  >
+                    <option value="showcase_only">纯展示 / 预约留资模式（不在线收款）</option>
+                    <option value="online_all">在线下单收款模式（微信 / 支付宝 / 第三方聚合）</option>
+                    <option value="corporate_transfer">企业对公银行收款模式（展示对公账号汇款）</option>
+                    <option value="hybrid">全能混合模式（在线支付 + 企业对公银行转账）</option>
+                  </select>
+                </div>
+
+                <div className="space-y-2">
+                  {(payCfg.channels || []).map((ch: any, idx: number) => (
+                    <div key={ch.code} className="p-3 rounded-xl bg-[#FAF9F6] flex items-center justify-between">
+                      <div>
+                        <div className="font-semibold">{ch.name}</div>
+                        <div className="text-xs text-[#475569]">{ch.providerNote}</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        className="w-4 h-4 accent-[#9E784B]"
+                        checked={ch.enabled}
+                        onChange={(e) => {
+                          const next = [...payCfg.channels];
+                          next[idx] = { ...ch, enabled: e.target.checked };
+                          setPayCfg({ ...payCfg, channels: next });
+                        }}
+                      />
                     </div>
+                  ))}
+                </div>
+
+                <div className="pt-3 border-t border-[#EFECE7] space-y-2.5">
+                  <div className="font-bold">第三方聚合收款参数（拉卡拉 / 汇付 / 易宝 / 通联）</div>
+                  <div className="grid grid-cols-2 gap-2.5">
                     <input
-                      type="checkbox"
-                      checked={ch.enabled}
-                      onChange={(e) => {
-                        const next = [...payCfg.channels];
-                        next[idx] = { ...ch, enabled: e.target.checked };
-                        setPayCfg({ ...payCfg, channels: next });
-                      }}
+                      value={payCfg.thirdPartyConfig?.providerName || ''}
+                      onChange={(e) => setPayCfg({ ...payCfg, thirdPartyConfig: { ...(payCfg.thirdPartyConfig || {}), providerName: e.target.value } })}
+                      placeholder="第三方服务商名称"
+                      className="px-3 py-2 rounded-xl border border-[#CBD5E1]"
+                    />
+                    <input
+                      value={payCfg.thirdPartyConfig?.merchantId || ''}
+                      onChange={(e) => setPayCfg({ ...payCfg, thirdPartyConfig: { ...(payCfg.thirdPartyConfig || {}), merchantId: e.target.value } })}
+                      placeholder="第三方商户号 MchId"
+                      className="px-3 py-2 rounded-xl border border-[#CBD5E1]"
+                    />
+                    <input
+                      value={payCfg.thirdPartyConfig?.appId || ''}
+                      onChange={(e) => setPayCfg({ ...payCfg, thirdPartyConfig: { ...(payCfg.thirdPartyConfig || {}), appId: e.target.value } })}
+                      placeholder="第三方 AppID"
+                      className="px-3 py-2 rounded-xl border border-[#CBD5E1]"
+                    />
+                    <input
+                      type="password"
+                      value={payCfg.thirdPartyConfig?.apiSecret || ''}
+                      onChange={(e) => setPayCfg({ ...payCfg, thirdPartyConfig: { ...(payCfg.thirdPartyConfig || {}), apiSecret: e.target.value } })}
+                      placeholder="API 密钥（AES加密保存）"
+                      className="px-3 py-2 rounded-xl border border-[#CBD5E1]"
                     />
                   </div>
-                ))}
+                </div>
+                <button onClick={() => saveSettings({ paymentConfig: payCfg })} className="w-full py-3 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">
+                  保存收款模式与第三方支付配置
+                </button>
               </div>
-              <button onClick={() => saveSettings({ paymentConfig: payCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
-                保存收款配置
-              </button>
+
+              {/* 企业对公收款银行信息配置 */}
+              <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold">2. 企业对公银行收款信息配置</h2>
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(payCfg.corporateBank?.enabled)}
+                      onChange={(e) => setPayCfg({ ...payCfg, corporateBank: { ...(payCfg.corporateBank || {}), enabled: e.target.checked } })}
+                    />
+                    <span>启用对公收款</span>
+                  </label>
+                </div>
+                <div className="space-y-3">
+                  {[
+                    { k: 'accountName', label: '企业对公户名' },
+                    { k: 'bankName', label: '开户银行' },
+                    { k: 'branchName', label: '开户支行名称' },
+                    { k: 'accountNumber', label: '对公银行账号' },
+                    { k: 'cnapsCode', label: '银行联行号' },
+                    { k: 'financePhone', label: '财务核验联系电话' },
+                    { k: 'transferNote', label: '前台客户汇款提示语' }
+                  ].map((f) => (
+                    <div key={f.k}>
+                      <label className="block text-[#475569] text-xs mb-1">{f.label}</label>
+                      <input
+                        value={payCfg.corporateBank?.[f.k] || ''}
+                        onChange={(e) => setPayCfg({ ...payCfg, corporateBank: { ...(payCfg.corporateBank || {}), [f.k]: e.target.value } })}
+                        className="w-full px-3.5 py-2 rounded-xl border border-[#CBD5E1]"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <button onClick={() => saveSettings({ paymentConfig: payCfg })} className="w-full py-3 rounded-full bg-[#9E784B] text-white font-semibold cursor-pointer">
+                  保存企业对公收款信息（同步前台）
+                </button>
+              </div>
             </div>
 
-            <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
-              <h2 className="text-sm font-bold">企业/第三方短信配置</h2>
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="block text-[#555] mb-1">短信服务商</label>
-                  <select value={smsCfg.activeProvider} onChange={(e) => setSmsCfg({ ...smsCfg, activeProvider: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+                <h2 className="text-base font-bold">3. 华为云 / 第三方企业短信配置</h2>
+                <div className="space-y-3">
+                  <select value={smsCfg.activeProvider} onChange={(e) => setSmsCfg({ ...smsCfg, activeProvider: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]">
                     <option value="huawei">华为云短信 MSG SMS（主推）</option>
                     <option value="aliyun">阿里云短信</option>
                     <option value="tencent">腾讯云短信</option>
                     <option value="third_party">第三方企业 HTTP 短信网关</option>
                     <option value="mock">测试模式</option>
                   </select>
+                  <input value={smsCfg.signature || ''} onChange={(e) => setSmsCfg({ ...smsCfg, signature: e.target.value })} placeholder="企业短信签名" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                  <input type="number" value={smsCfg.cooldownSeconds || 60} onChange={(e) => setSmsCfg({ ...smsCfg, cooldownSeconds: Number(e.target.value) })} placeholder="防刷冷却秒数" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
                 </div>
-                <div>
-                  <label className="block text-[#555] mb-1">短信签名</label>
-                  <input value={smsCfg.signature || ''} onChange={(e) => setSmsCfg({ ...smsCfg, signature: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
-                </div>
-                <div>
-                  <label className="block text-[#555] mb-1">防刷冷却间隔（秒）</label>
-                  <input type="number" value={smsCfg.cooldownSeconds || 60} onChange={(e) => setSmsCfg({ ...smsCfg, cooldownSeconds: Number(e.target.value) })} className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
-                </div>
+                <button onClick={() => saveSettings({ smsConfig: smsCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">
+                  保存短信配置
+                </button>
               </div>
-              <button onClick={() => saveSettings({ smsConfig: smsCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
-                保存短信配置
-              </button>
-            </div>
 
-            <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
-              <h2 className="text-sm font-bold">动态域名配置（随时可改）</h2>
-              <div className="space-y-2.5 text-xs">
-                {['primaryDomain', 'wwwDomain', 'adminDomain', 'apiDomain', 'mediaDomain'].map((k) => (
-                  <div key={k}>
-                    <label className="block text-[#555] font-mono mb-1">{k}</label>
-                    <input value={domainCfg[k] || ''} onChange={(e) => setDomainCfg({ ...domainCfg, [k]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD] font-mono" />
-                  </div>
-                ))}
+              <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
+                <h2 className="text-base font-bold">4. 动态域名配置（随时可改）</h2>
+                <div className="grid grid-cols-2 gap-2.5">
+                  {['primaryDomain', 'wwwDomain', 'adminDomain', 'apiDomain', 'mediaDomain'].map((k) => (
+                    <div key={k}>
+                      <label className="block text-[#475569] text-xs font-mono mb-1">{k}</label>
+                      <input value={domainCfg[k] || ''} onChange={(e) => setDomainCfg({ ...domainCfg, [k]: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1] font-mono" />
+                    </div>
+                  ))}
+                </div>
+                <button onClick={() => saveSettings({ domainConfig: domainCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">
+                  保存动态域名
+                </button>
               </div>
-              <button onClick={() => saveSettings({ domainConfig: domainCfg })} className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
-                保存动态域名
-              </button>
             </div>
           </div>
         )}
@@ -1176,7 +1568,248 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* 9. 内置后台使用手册 */}
+        {tab === 'manual' && (
+          <div className="bg-white rounded-2xl p-8 border border-[#E5E0D6] space-y-6 max-w-5xl">
+            <div className="border-b border-[#EFECE7] pb-4">
+              <h2 className="text-2xl font-bold text-[#111111]">📖 Aikstar 极简家具 · 管理后台使用手册</h2>
+              <p className="text-sm text-[#475569] mt-1">涵盖安全登录、智能导入与排版、量尺自动派单与图纸留底、订单导出打印、自配车辆实时定位与收款配置</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {[
+                {
+                  title: '1. 登录安全与 2FA 二次认证',
+                  body: '默认仅需账号密码登录；进入「密码 2FA 与审计日志」可随时修改管理员密码、绑定手机并勾选开启二次认证（2FA）。所有查看客户明文手机号操作均自动记录审计日志。'
+                },
+                {
+                  title: '2. 商品一键智能导入与智能排版',
+                  body: '在「极简商品智能管理」点击「✦ 一键智能导入」，粘贴每行「商品名称, 价格, 卖点」或 JSON，系统自动识别空间、极简风格、匹配高清图与 ENF 国标；点击「✦ AI 智能排版」一键置顶爆款。'
+                },
+                {
+                  title: '3. 官网可视化装修与 4 套换肤',
+                  body: '在「官网可视化装修与换肤」自由切换极简暖白/意式暗黑/法式奶油/莫兰迪灰主题，上下排序 6 大楼层，编辑首屏主图与文案，保存后官网立即生效。'
+                },
+                {
+                  title: '4. 量尺自动派单、分享与图纸留底',
+                  body: '在「量尺派单与图纸留底」开启自动派单后，新预约自动按区域分配给空闲师傅；支持一键复制派单文案发微信给师傅，上门后点击「录入量尺图纸」按标准图填写毫米尺寸与现场拍照留底。'
+                },
+                {
+                  title: '5. 订单导出打印与专车实时定位',
+                  body: '在「订单打印导出与物流」支持一键导出 Excel(CSV) 与打印 A4 订单明细单；支持配置德邦/顺丰大件物流或关联企业自配送专车，客户可在官网「查订单/物流」实时查看车辆 GPS 位置。'
+                },
+                {
+                  title: '6. 收款模式、第三方聚合与对公收款',
+                  body: '在「收款模式 / 对公 / 短信」可自由切换纯展示留资、在线收款、企业对公银行转账或混合模式，支持配置拉卡拉/汇付/易宝等第三方收款及企业对公账户信息。'
+                }
+              ].map((m, idx) => (
+                <div key={idx} className="p-5 rounded-2xl bg-[#FAF9F6] border border-[#E5E0D6] space-y-2">
+                  <div className="font-bold text-base text-[#111111]">{m.title}</div>
+                  <p className="text-sm text-[#334155] leading-relaxed">{m.body}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </main>
+
+      {/* 一键智能导入商品弹窗 */}
+      {importModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <form onSubmit={handleSmartImport} className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">✦ 一键智能导入商品（自动识别价格、归类空间风格、匹配实拍图与国标）</h3>
+              <button type="button" onClick={() => setImportModalOpen(false)} className="text-[#475569] cursor-pointer">✕</button>
+            </div>
+            <div className="flex items-center justify-between text-xs text-[#475569]">
+              <span>支持粘贴 CSV / 每行「名称,价格,卖点」或 JSON 数组</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setImportText(
+                    '意式极简真皮模块转角沙发, 13800, 意大利头层纳帕牛皮 · 支持4.2米大横厅定制\n奶油风一门到顶免拉手衣柜, 1380, ENF级爱格板 · 标配百隆阻尼五金与感应灯带\n北美黑胡桃实木侘寂书桌, 4280, FAS级全实木直拼 · 双电机静音升降'
+                  )
+                }
+                className="text-[#9E784B] font-semibold underline cursor-pointer"
+              >
+                一键填入示例数据体验
+              </button>
+            </div>
+            <textarea
+              required
+              rows={7}
+              value={importText}
+              onChange={(e) => setImportText(e.target.value)}
+              placeholder={'每行一条，例如：\n意式极简真皮模块沙发, 12800, 头层牛皮可定制\n全屋一门到顶极简衣柜, 1280, ENF环保板材'}
+              className="w-full p-3.5 rounded-xl border border-[#CBD5E1] font-mono text-sm"
+            />
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setImportModalOpen(false)} className="px-5 py-2.5 rounded-full border cursor-pointer">取消</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-full bg-[#9E784B] text-white font-semibold cursor-pointer">
+                开始智能识别、归类并一键导入
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 量尺图纸与尺寸拍照留底弹窗 */}
+      {measureModalLead && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <form onSubmit={saveMeasureDrawing} className="bg-white rounded-2xl max-w-2xl w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-bold">量尺图纸与精准尺寸拍照留底 · {measureModalLead.leadNo}</h3>
+                <div className="text-xs text-[#475569]">客户：{measureModalLead.customerName} · {measureModalLead.city} {measureModalLead.areaSqm}</div>
+              </div>
+              <button type="button" onClick={() => setMeasureModalLead(null)} className="text-[#475569] cursor-pointer">✕</button>
+            </div>
+
+            {/* 系统自动生成标准量尺 CAD 示意蓝图（实时标注填入的毫米尺寸） */}
+            <div className="p-4 rounded-xl bg-[#0F172A] text-white">
+              <div className="flex items-center justify-between mb-2 text-xs">
+                <span>系统生成标准量尺 CAD 留底图纸（单位：mm）</span>
+                <select
+                  value={measureForm.templateType}
+                  onChange={(e) => setMeasureForm({ ...measureForm, templateType: e.target.value })}
+                  className="bg-[#1E293B] text-white px-2.5 py-1 rounded border border-white/20"
+                >
+                  <option value="wardrobe_wall">卧室一门到顶衣柜墙</option>
+                  <option value="living_sofa_wall">客厅沙发 / 电视背景墙</option>
+                  <option value="l_kitchen">L 型极简岛台橱柜</option>
+                </select>
+              </div>
+              <svg viewBox="0 0 520 180" className="w-full h-40">
+                <rect x="70" y="26" width="380" height="115" fill="none" stroke="#38BDF8" strokeWidth="2" />
+                <line x1="165" y1="26" x2="165" y2="141" stroke="#38BDF8" strokeWidth="1" strokeDasharray="4 4" />
+                <line x1="260" y1="26" x2="260" y2="141" stroke="#38BDF8" strokeWidth="1" strokeDasharray="4 4" />
+                <line x1="355" y1="26" x2="355" y2="141" stroke="#38BDF8" strokeWidth="1" strokeDasharray="4 4" />
+                <text x="260" y="18" textAnchor="middle" fill="#FDE047" fontSize="13">总宽 W = {measureForm.widthMm || '0'} mm</text>
+                <text x="34" y="88" textAnchor="middle" fill="#FDE047" fontSize="13">H={measureForm.heightMm || '0'}</text>
+                <text x="260" y="164" textAnchor="middle" fill="#94A3B8" fontSize="12">深度 D = {measureForm.depthMm || '0'} mm · 梁柱/电源备注：{measureForm.beamObstacleNote || '无'}</text>
+              </svg>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs text-[#475569] mb-1">实测总宽 (mm)</label>
+                <input required value={measureForm.widthMm} onChange={(e) => setMeasureForm({ ...measureForm, widthMm: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1]" />
+              </div>
+              <div>
+                <label className="block text-xs text-[#475569] mb-1">实测净高 (mm)</label>
+                <input required value={measureForm.heightMm} onChange={(e) => setMeasureForm({ ...measureForm, heightMm: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1]" />
+              </div>
+              <div>
+                <label className="block text-xs text-[#475569] mb-1">预留深度 (mm)</label>
+                <input required value={measureForm.depthMm} onChange={(e) => setMeasureForm({ ...measureForm, depthMm: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#CBD5E1]" />
+              </div>
+            </div>
+            <input value={measureForm.beamObstacleNote} onChange={(e) => setMeasureForm({ ...measureForm, beamObstacleNote: e.target.value })} placeholder="梁柱 / 空调出风口 / 踢脚线避让说明" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+            <input value={measureForm.socketNote} onChange={(e) => setMeasureForm({ ...measureForm, socketNote: e.target.value })} placeholder="灯带电源 / 开关插座点位留底" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+            <input value={measureForm.photoUrl} onChange={(e) => setMeasureForm({ ...measureForm, photoUrl: e.target.value })} placeholder="现场量尺拍照图片 URL（支持华为云 OBS 图片链接）" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] font-mono" />
+
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setMeasureModalLead(null)} className="px-5 py-2.5 rounded-full border cursor-pointer">取消</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">保存量尺图纸与尺寸留底</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 订单物流与自配送司机配置弹窗 */}
+      {logisticsOrder && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <form onSubmit={saveOrderLogistics} className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">配置订单物流与自配送专车 · {logisticsOrder.orderNo}</h3>
+              <button type="button" onClick={() => setLogisticsOrder(null)} className="text-[#475569] cursor-pointer">✕</button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs text-[#475569] mb-1">配送模式</label>
+                <select value={logisticsForm.deliveryType} onChange={(e) => setLogisticsForm({ ...logisticsForm, deliveryType: e.target.value })} className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]">
+                  <option value="self_delivery">企业自配送专车（关联司机与实时 GPS 定位）</option>
+                  <option value="third_party_express">第三方大件物流（德邦 / 顺丰快运 / 日日顺）</option>
+                </select>
+              </div>
+              {logisticsForm.deliveryType === 'self_delivery' ? (
+                <div>
+                  <label className="block text-xs text-[#475569] mb-1">指派企业专车与司机</label>
+                  <select value={logisticsForm.vehicleId} onChange={(e) => setLogisticsForm({ ...logisticsForm, vehicleId: Number(e.target.value) })} className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]">
+                    {(data?.driverVehicles || []).map((v: any) => (
+                      <option key={v.id} value={v.id}>{v.plateNumber} · {v.driverName}（{v.driverPhone}）</option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <input value={logisticsForm.carrierName} onChange={(e) => setLogisticsForm({ ...logisticsForm, carrierName: e.target.value })} placeholder="物流公司名称" className="px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                  <input value={logisticsForm.trackingNo} onChange={(e) => setLogisticsForm({ ...logisticsForm, trackingNo: e.target.value })} placeholder="物流运单号" className="px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] font-mono" />
+                </div>
+              )}
+              <input value={logisticsForm.estimatedArrival} onChange={(e) => setLogisticsForm({ ...logisticsForm, estimatedArrival: e.target.value })} placeholder="预计送达与上门安装时间" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+              <input value={logisticsForm.newTrackDesc} onChange={(e) => setLogisticsForm({ ...logisticsForm, newTrackDesc: e.target.value })} placeholder="新增一条物流发货轨迹动态（选填）" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+            </div>
+            <div className="flex gap-3">
+              <button type="button" onClick={() => setLogisticsOrder(null)} className="px-5 py-2.5 rounded-full border cursor-pointer">取消</button>
+              <button type="submit" className="flex-1 py-2.5 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">保存并同步至客户端查询</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 一键打印 A4 订单明细单弹窗 */}
+      {printOrder && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-8 space-y-5 shadow-2xl">
+            <div className="flex items-start justify-between border-b-2 border-[#111111] pb-4">
+              <div>
+                <div className="text-xl font-bold tracking-widest">AIKSTAR 极简家具</div>
+                <div className="text-sm text-[#475569]">生产、发货与白手套安装签收明细单</div>
+              </div>
+              <div className="text-right text-xs font-mono">
+                <div>订单号：{printOrder.orderNo}</div>
+                <div>日期：{printOrder.createdAt}</div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm bg-[#FAF9F6] p-4 rounded-xl">
+              <div>客户姓名：<b>{printOrder.customerName}</b></div>
+              <div>联系电话：{printOrder.userPhone}</div>
+              <div className="col-span-2">配送地址：{printOrder.shippingAddress}</div>
+              <div>收款通道：{printOrder.payChannel}</div>
+              <div>当前节点：<b>{printOrder.productionNode}</b></div>
+            </div>
+            <table className="w-full text-sm border border-[#E2DDD4]">
+              <thead className="bg-[#F6F5F2]">
+                <tr>
+                  <th className="p-2.5 border text-left">商品与高定规格</th>
+                  <th className="p-2.5 border text-center">数量</th>
+                  <th className="p-2.5 border text-right">金额</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(printOrder.items || []).map((it: any, idx: number) => (
+                  <tr key={idx}>
+                    <td className="p-2.5 border"><b>{it.productTitle}</b><div className="text-xs text-[#475569]">{it.specSummary}</div></td>
+                    <td className="p-2.5 border text-center">{it.qty}</td>
+                    <td className="p-2.5 border text-right font-bold">¥{it.unitPrice?.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="flex justify-between items-center text-sm pt-2">
+              <div>客户验收签字：_______________________</div>
+              <div className="text-base font-bold">订单总额：¥{printOrder.totalAmount?.toLocaleString()}（应付 ¥{printOrder.payableAmount?.toLocaleString()}）</div>
+            </div>
+            <div className="flex justify-end gap-3 pt-4 border-t">
+              <button type="button" onClick={() => setPrintOrder(null)} className="px-5 py-2 rounded-full border cursor-pointer">关闭</button>
+              <button type="button" onClick={() => window.print()} className="px-6 py-2 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">
+                🖨️ 立即打印订单明细单
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 商品新增 / 编辑可视化弹窗 */}
       {prodModalOpen && editingProd && (
