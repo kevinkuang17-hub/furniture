@@ -4,8 +4,31 @@
 
 html,
 body {
-  font-size: 14px;
-  color: #111111;
-  font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 15px;
+  line-height: 1.65;
+  color: #0f172a;
+  letter-spacing: 0.015em;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", -apple-system, BlinkMacSystemFont, sans-serif;
+  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: subpixel-antialiased;
+}
+
+/* 彻底杜绝 12px 极小模糊字体，后台全量升级高清晰大字号 */
+.text-xs {
+  font-size: 0.875rem !important; /* 14px */
+  line-height: 1.5 !important;
+}
+.text-sm {
+  font-size: 0.9375rem !important; /* 15px */
+  line-height: 1.6 !important;
+}
+table td,
+table th {
+  font-size: 0.9375rem !important; /* 表格正文统一 15px */
+}
+input,
+select,
+textarea {
+  font-size: 0.9375rem !important;
+  color: #0f172a;
 }

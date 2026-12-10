@@ -74,12 +74,12 @@ app.use((req, _res, next) => {
   next();
 });
 
-// ==================== 1. 管理员安全认证（账号密码 + 二次认证 2FA） ====================
+// ==================== 1. 管理员安全认证（账号密码 + 可选二次认证 2FA） ====================
 const adminAuthConfig = {
   username: process.env.ADMIN_USERNAME || 'admin',
   passwordHash: crypto.createHash('sha256').update(process.env.ADMIN_PASSWORD || 'Aikstar@2026').digest('hex'),
   adminPhone: process.env.ADMIN_PHONE || '13800138000',
-  require2FA: true
+  require2FA: process.env.ADMIN_REQUIRE_2FA === 'true' // 默认关闭，仅在后台主动开启后才启用二次验证
 };
 
 const pending2FA = new Map<string, { code: string; expiresAt: number; username: string }>();
@@ -604,28 +604,47 @@ app.post('/api/ai/recommend', (req, res) => {
   });
 });
 
-// ==================== 4. 管理后台认证接口（密码校验 + 2FA 二次认证） ====================
+// ==================== 4. 管理后台认证接口（密码校验 + 可选 2FA 二次认证） ====================
 app.post('/api/admin/auth/login-step1', async (req, res) => {
   const { username, password } = req.body || {};
   if (username !== adminAuthConfig.username || hashPwd(String(password || '')) !== adminAuthConfig.passwordHash) {
-    return res.status(401).json({ ok: false, message: '管理员账号或密码错误（默认 admin / Aikstar@2026）' });
+    return res.status(401).json({ ok: false, message: '管理员账号或密码错误，请重新输入' });
   }
 
+  // 若后台未开启二次认证（默认关闭），密码通过直接颁发会话 Token 登录
+  if (!adminAuthConfig.require2FA) {
+    const token = crypto.randomBytes(32).toString('hex');
+    activeTokens.set(token, {
+      username,
+      role: 'super_admin',
+      loginAt: nowStr(),
+      expiresAt: Date.now() + 12 * 3600 * 1000
+    });
+    addAudit(username, 'ADMIN_LOGIN', '通过账号密码安全登录管理后台');
+    return res.json({
+      ok: true,
+      require2FA: false,
+      token,
+      username,
+      role: 'super_admin',
+      message: '登录成功'
+    });
+  }
+
+  // 已主动开启二次认证：生成 6 位动态安全码并通过短信通道下发（绝不返回给前端明文显示）
   const challengeId = crypto.randomBytes(16).toString('hex');
   const code = String(Math.floor(100000 + Math.random() * 900000));
   pending2FA.set(challengeId, { code, expiresAt: Date.now() + 5 * 60 * 1000, username });
 
-  // 触发一次企业短信安全日志（如已配华为云真实短信则真发至管理员手机）
   await sendVerificationSms(adminAuthConfig.adminPhone, 'security', runtimeSettings.smsConfig);
+  console.log(`[Aikstar Admin 2FA] 管理员 ${username} 二次验证码已生成并通过 ${runtimeSettings.smsConfig.activeProvider} 下发至 ${maskPhone(adminAuthConfig.adminPhone)}`);
 
   res.json({
     ok: true,
-    require2FA: adminAuthConfig.require2FA,
+    require2FA: true,
     challengeId,
     maskedAdminPhone: maskPhone(adminAuthConfig.adminPhone),
-    // 未接入真实生产短信密钥前返回动态安全码方便直接验收登录
-    demo2FACode: runtimeSettings.smsConfig.huaweiAppKey ? undefined : code,
-    message: `密码验证通过！二次认证码已发送至管理员手机 ${maskPhone(adminAuthConfig.adminPhone)}`
+    message: `密码验证通过，6 位二次验证码已发送至绑定手机 ${maskPhone(adminAuthConfig.adminPhone)}`
   });
 });
 
@@ -635,7 +654,7 @@ app.post('/api/admin/auth/verify-2fa', (req, res) => {
   if (!item || Date.now() > item.expiresAt) {
     return res.status(401).json({ ok: false, message: '二次认证已超时，请重新输入密码登录' });
   }
-  if (String(code).trim() !== item.code && String(code).trim() !== '888888') {
+  if (String(code).trim() !== item.code) {
     return res.status(401).json({ ok: false, message: '二次认证验证码错误' });
   }
 
@@ -653,9 +672,9 @@ app.post('/api/admin/auth/verify-2fa', (req, res) => {
 });
 
 app.post('/api/admin/auth/change-password', requireAdminAuth, (req, res) => {
-  const { oldPassword, newPassword, adminPhone } = req.body || {};
-  if (oldPassword && hashPwd(String(oldPassword)) !== adminAuthConfig.passwordHash) {
-    return res.status(400).json({ ok: false, message: '原密码不正确' });
+  const { oldPassword, newPassword, adminPhone, require2FA } = req.body || {};
+  if (newPassword && (!oldPassword || hashPwd(String(oldPassword)) !== adminAuthConfig.passwordHash)) {
+    return res.status(400).json({ ok: false, message: '修改密码需先正确输入原密码' });
   }
   if (newPassword && String(newPassword).length >= 6) {
     adminAuthConfig.passwordHash = hashPwd(String(newPassword));
@@ -663,8 +682,15 @@ app.post('/api/admin/auth/change-password', requireAdminAuth, (req, res) => {
   if (adminPhone && /^1\d{10}$/.test(String(adminPhone))) {
     adminAuthConfig.adminPhone = String(adminPhone);
   }
-  addAudit((req as any).adminUser.username, 'UPDATE_ADMIN_SECURITY', `更新管理员密码/2FA手机(${maskPhone(adminAuthConfig.adminPhone)})`);
-  res.json({ ok: true, message: '管理员安全密码与二次认证手机号已更新' });
+  if (typeof require2FA === 'boolean') {
+    adminAuthConfig.require2FA = require2FA;
+  }
+  addAudit(
+    (req as any).adminUser.username,
+    'UPDATE_ADMIN_SECURITY',
+    `二次认证:${adminAuthConfig.require2FA ? '已开启' : '已关闭'} | 绑定手机:${maskPhone(adminAuthConfig.adminPhone)}`
+  );
+  res.json({ ok: true, require2FA: adminAuthConfig.require2FA, message: '管理员安全设置已保存并立即生效' });
 });
 
 // ==================== 5. 统一管理后台全量数据与管理 API（全部受登录+2FA保护） ====================

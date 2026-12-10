@@ -44,8 +44,11 @@ export default function App() {
   const [prodModalOpen, setProdModalOpen] = useState(false);
   const [editingProd, setEditingProd] = useState<any>(null);
 
-  // 修改密码/2FA手机表单
-  const [secForm, setSecForm] = useState({ oldPassword: '', newPassword: '', adminPhone: '' });
+  // 修改密码/2FA手机与开关表单
+  const [secForm, setSecForm] = useState({ oldPassword: '', newPassword: '', adminPhone: '', require2FA: false });
+
+  // 高清图片灯箱预览状态（支持单图或多图画廊切换）
+  const [lightbox, setLightbox] = useState<{ title: string; subtitle?: string; images: string[]; index: number } | null>(null);
 
   function authHeaders(): Record<string, string> {
     return {
@@ -78,6 +81,9 @@ export default function App() {
     setSmsCfg(json.settings?.smsConfig || {});
     setLegalDocs(json.legalDocuments || {});
     if (json.settings?.layoutConfig) setLayoutCfg(json.settings.layoutConfig);
+    if (json.securityInfo) {
+      setSecForm((prev) => ({ ...prev, require2FA: Boolean(json.securityInfo.require2FA) }));
+    }
   }
 
   useEffect(() => {
@@ -97,9 +103,17 @@ export default function App() {
       setAuthMsg(json.message || '账号或密码错误');
       return;
     }
+    // 未开启 2FA 时，直接拿到 Token 登录进入后台
+    if (!json.require2FA && json.token) {
+      sessionStorage.setItem('aikstar_admin_token', json.token);
+      setToken(json.token);
+      setPassword('');
+      setLoginStep(1);
+      return;
+    }
     setChallengeId(json.challengeId);
-    setDemoCodeHint(json.demo2FACode ? `当前动态二次验证码（测试）：${json.demo2FACode}` : `已发送至 ${json.maskedAdminPhone}`);
-    setAuthMsg(json.message);
+    setDemoCodeHint(`已向管理员绑定手机 ${json.maskedAdminPhone || ''} 发送 6 位二次安全验证码，请查收短信`);
+    setAuthMsg('');
     setLoginStep(2);
   }
 
@@ -195,7 +209,7 @@ export default function App() {
     });
     const json = await res.json();
     showToast(json.message || '安全配置已更新');
-    if (json.ok) setSecForm({ oldPassword: '', newPassword: '', adminPhone: '' });
+    if (json.ok) setSecForm((prev) => ({ ...prev, oldPassword: '', newPassword: '', adminPhone: '' }));
     loadDashboard();
   }
 
@@ -332,26 +346,9 @@ export default function App() {
           <div className="w-full max-w-md mx-auto my-auto py-8 space-y-7">
             <div className="space-y-2">
               <h2 className="text-2xl font-bold text-[#111111]">欢迎登录管理后台</h2>
-              <p className="text-sm text-[#555555]">请依次完成管理员密码验证与 6 位二次安全认证</p>
-            </div>
-
-            {/* 清晰步骤指示条 */}
-            <div className="flex items-center gap-3 text-sm">
-              <div className={`flex-1 py-2.5 px-3 rounded-xl text-center font-semibold border transition ${
-                loginStep === 1
-                  ? 'bg-[#111111] text-white border-[#111111] shadow-sm'
-                  : 'bg-white text-[#555555] border-[#E5E0D6]'
-              }`}>
-                ① 账号密码校验
-              </div>
-              <span className="text-[#B8956A] font-bold">→</span>
-              <div className={`flex-1 py-2.5 px-3 rounded-xl text-center font-semibold border transition ${
-                loginStep === 2
-                  ? 'bg-[#9E784B] text-white border-[#9E784B] shadow-sm'
-                  : 'bg-white text-[#555555] border-[#E5E0D6]'
-              }`}>
-                ② 二次认证 (2FA)
-              </div>
+              <p className="text-sm text-[#475569]">
+                {loginStep === 1 ? '请输入管理员账号与密码登录系统' : '您已开启二次安全认证，请输入 6 位短信验证码'}
+              </p>
             </div>
 
             {loginStep === 1 ? (
@@ -362,7 +359,7 @@ export default function App() {
                     required
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    className="w-full px-4 py-3 rounded-xl border border-[#D4CFC6] text-sm text-[#111111] bg-[#FDFCFB] focus:outline-none focus:border-[#9E784B] focus:bg-white transition"
+                    className="w-full px-4 py-3 rounded-xl border border-[#CBD5E1] text-base text-[#111111] bg-white focus:outline-none focus:border-[#9E784B] transition"
                     placeholder="请输入管理员账号"
                   />
                 </div>
@@ -374,13 +371,13 @@ export default function App() {
                       type={showPwd ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      className="w-full px-4 py-3 pr-16 rounded-xl border border-[#D4CFC6] text-sm text-[#111111] bg-[#FDFCFB] focus:outline-none focus:border-[#9E784B] focus:bg-white transition"
+                      className="w-full px-4 py-3 pr-16 rounded-xl border border-[#CBD5E1] text-base text-[#111111] bg-white focus:outline-none focus:border-[#9E784B] transition"
                       placeholder="请输入管理员登录密码"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPwd(!showPwd)}
-                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-[#666666] hover:text-[#111111] cursor-pointer"
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-medium text-[#475569] hover:text-[#111111] cursor-pointer"
                     >
                       {showPwd ? '隐藏' : '显示'}
                     </button>
@@ -388,16 +385,16 @@ export default function App() {
                 </div>
 
                 {authMsg && (
-                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm font-medium">
                     {authMsg}
                   </div>
                 )}
 
                 <button
                   type="submit"
-                  className="w-full py-3.5 rounded-xl bg-[#111111] text-white text-sm font-semibold hover:opacity-90 transition shadow-md cursor-pointer"
+                  className="w-full py-3.5 rounded-xl bg-[#111111] text-white text-base font-semibold hover:opacity-90 transition shadow-md cursor-pointer"
                 >
-                  下一步：获取二次安全认证码 →
+                  安全登录后台
                 </button>
               </form>
             ) : (
@@ -826,7 +823,13 @@ export default function App() {
                   <input value={layoutCfg.heroImage || ''} onChange={(e) => setLayoutCfg({ ...layoutCfg, heroImage: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-[#DDD] font-mono" />
                 </div>
                 {layoutCfg.heroImage && (
-                  <img src={layoutCfg.heroImage} alt="Hero 预览" className="w-full h-44 object-cover rounded-xl border border-[#E5E0D6]" />
+                  <img
+                    src={layoutCfg.heroImage}
+                    alt="Hero 预览"
+                    onClick={() => setLightbox({ title: '官网首屏 Hero 实景大图', images: [layoutCfg.heroImage], index: 0 })}
+                    className="w-full h-48 object-cover rounded-xl border border-[#E5E0D6] cursor-zoom-in hover:opacity-95 transition"
+                    title="点击放大查看高清大图"
+                  />
                 )}
               </div>
               <button type="button" onClick={saveLayoutConfig} className="w-full py-3 rounded-full bg-[#111111] text-white text-sm font-semibold hover:opacity-90 cursor-pointer">
@@ -859,8 +862,23 @@ export default function App() {
                 </thead>
                 <tbody className="divide-y divide-[#F4F1EB]">
                   {(data?.products || []).map((p: any) => (
-                    <tr key={p.id}>
-                      <td className="py-2"><img src={p.coverImage} alt={p.title} className="w-14 h-10 rounded object-cover" /></td>
+                    <tr key={p.id} className="hover:bg-[#FAF9F6] transition">
+                      <td className="py-3 pr-3">
+                        <img
+                          src={p.coverImage}
+                          alt={p.title}
+                          onClick={() =>
+                            setLightbox({
+                              title: `${p.title}（${p.skuCode}）`,
+                              subtitle: `${p.spaceName} · ${p.styleName} · ¥${p.basePrice.toLocaleString()}/${p.priceUnit}起`,
+                              images: p.galleryImages && p.galleryImages.length > 0 ? p.galleryImages : [p.coverImage],
+                              index: 0
+                            })
+                          }
+                          title="点击弹出高清大图与多图画廊"
+                          className="w-20 h-14 rounded-lg object-cover border border-[#E2DDD4] cursor-zoom-in hover:scale-105 transition shadow-sm"
+                        />
+                      </td>
                       <td className="py-2">
                         <div className="font-semibold">{p.title}</div>
                         <div className="text-[#666] font-mono">{p.skuCode}</div>
@@ -909,9 +927,18 @@ export default function App() {
                     </div>
                     <div className="flex justify-center py-2 bg-[#FAF9F6] rounded-xl">
                       <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=140x140&margin=6&data=${encodeURIComponent(dlUrl)}`}
+                        src={`https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=8&data=${encodeURIComponent(dlUrl)}`}
                         alt={d.name}
-                        className="w-28 h-28 bg-white p-1 rounded border"
+                        onClick={() =>
+                          setLightbox({
+                            title: `${d.name} · 扫码下载二维码`,
+                            subtitle: `版本 v${d.version} · 手机扫码即可直接下载`,
+                            images: [`https://api.qrserver.com/v1/create-qr-code/?size=420x420&margin=12&data=${encodeURIComponent(dlUrl)}`],
+                            index: 0
+                          })
+                        }
+                        title="点击放大二维码"
+                        className="w-32 h-32 bg-white p-1.5 rounded-lg border cursor-zoom-in hover:scale-105 transition"
                       />
                     </div>
                     <p className="text-xs text-[#555] leading-relaxed">{d.releaseNotes}</p>
@@ -1092,27 +1119,44 @@ export default function App() {
         {/* 8. 管理员密码 + 二次认证安全设置与审计日志 */}
         {tab === 'security' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <form onSubmit={handleChangeSecurity} className="lg:col-span-5 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-4">
-              <h2 className="text-sm font-bold">管理员密码与二次认证 (2FA) 设置</h2>
-              <div className="text-xs text-[#555]">
+            <form onSubmit={handleChangeSecurity} className="lg:col-span-5 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-5">
+              <h2 className="text-base font-bold">管理员密码与二次认证 (2FA) 设置</h2>
+              <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E0D6] flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-semibold text-[#111111]">启用登录二次安全认证 (2FA)</div>
+                  <div className="text-xs text-[#475569] mt-0.5">
+                    {secForm.require2FA ? '已开启：下次登录需校验绑定手机 6 位短信安全码' : '已关闭：仅需管理员账号密码即可直接登录'}
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 font-semibold cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    className="w-5 h-5 accent-[#9E784B]"
+                    checked={secForm.require2FA}
+                    onChange={(e) => setSecForm({ ...secForm, require2FA: e.target.checked })}
+                  />
+                  <span>{secForm.require2FA ? '开启' : '关闭'}</span>
+                </label>
+              </div>
+              <div className="text-sm text-[#475569]">
                 当前账号：<b className="text-[#111]">{data?.securityInfo?.username}</b> · 2FA 手机：<b className="font-mono">{data?.securityInfo?.maskedAdminPhone}</b>
               </div>
-              <div className="space-y-3 text-xs">
+              <div className="space-y-3.5 text-sm">
                 <div>
-                  <label className="block text-[#555] mb-1">原登录密码</label>
-                  <input type="password" value={secForm.oldPassword} onChange={(e) => setSecForm({ ...secForm, oldPassword: e.target.value })} placeholder="验证原密码" className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                  <label className="block text-[#334155] font-medium mb-1">原登录密码（修改密码时必填）</label>
+                  <input type="password" value={secForm.oldPassword} onChange={(e) => setSecForm({ ...secForm, oldPassword: e.target.value })} placeholder="验证原密码" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
                 </div>
                 <div>
-                  <label className="block text-[#555] mb-1">新登录密码（至少 6 位）</label>
-                  <input type="password" value={secForm.newPassword} onChange={(e) => setSecForm({ ...secForm, newPassword: e.target.value })} placeholder="留空则不修改密码" className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                  <label className="block text-[#334155] font-medium mb-1">新登录密码（至少 6 位，不修改请留空）</label>
+                  <input type="password" value={secForm.newPassword} onChange={(e) => setSecForm({ ...secForm, newPassword: e.target.value })} placeholder="输入新登录密码" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
                 </div>
                 <div>
-                  <label className="block text-[#555] mb-1">绑定 2FA 二次认证手机号</label>
-                  <input value={secForm.adminPhone} onChange={(e) => setSecForm({ ...secForm, adminPhone: e.target.value })} placeholder="11 位管理员手机号" className="w-full px-3 py-2 rounded-xl border border-[#DDD]" />
+                  <label className="block text-[#334155] font-medium mb-1">绑定 2FA 二次认证手机号</label>
+                  <input value={secForm.adminPhone} onChange={(e) => setSecForm({ ...secForm, adminPhone: e.target.value })} placeholder="11 位管理员手机号" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
                 </div>
               </div>
-              <button type="submit" className="w-full py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">
-                更新管理员安全设置
+              <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white text-sm font-semibold cursor-pointer">
+                保存管理员安全与 2FA 设置
               </button>
             </form>
 
@@ -1192,6 +1236,81 @@ export default function App() {
               <button type="submit" className="flex-1 py-2.5 rounded-full bg-[#111111] text-white text-xs font-semibold cursor-pointer">保存并同步全端</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* 全局高清图片点击放大灯箱（支持多图画廊切换） */}
+      {lightbox && (
+        <div
+          onClick={() => setLightbox(null)}
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-4xl w-full overflow-hidden shadow-2xl border border-white/20"
+          >
+            <div className="px-6 py-4 border-b border-[#E5E0D6] flex items-center justify-between gap-4">
+              <div>
+                <div className="text-base font-bold text-[#111111]">{lightbox.title}</div>
+                {lightbox.subtitle && <div className="text-sm text-[#475569] mt-0.5">{lightbox.subtitle}</div>}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightbox(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#F6F5F2] hover:bg-[#EAE5DC] text-sm font-semibold text-[#111111] cursor-pointer"
+              >
+                关闭 ✕
+              </button>
+            </div>
+
+            <div className="relative bg-[#111111] flex items-center justify-center min-h-[380px] max-h-[70vh]">
+              <img
+                src={lightbox.images[lightbox.index]}
+                alt={lightbox.title}
+                className="max-h-[68vh] max-w-full object-contain"
+              />
+              {lightbox.images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLightbox({ ...lightbox, index: (lightbox.index - 1 + lightbox.images.length) % lightbox.images.length })
+                    }
+                    className="absolute left-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/90 text-[#111111] text-lg font-bold shadow-lg cursor-pointer"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightbox({ ...lightbox, index: (lightbox.index + 1) % lightbox.images.length })}
+                    className="absolute right-4 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-white/90 text-[#111111] text-lg font-bold shadow-lg cursor-pointer"
+                  >
+                    ›
+                  </button>
+                </>
+              )}
+            </div>
+
+            {lightbox.images.length > 1 && (
+              <div className="px-6 py-3 bg-[#FAF9F6] border-t border-[#E5E0D6] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 overflow-x-auto">
+                  {lightbox.images.map((img, i) => (
+                    <img
+                      key={i}
+                      src={img}
+                      onClick={() => setLightbox({ ...lightbox, index: i })}
+                      className={`w-16 h-12 rounded-lg object-cover cursor-pointer border-2 ${
+                        lightbox.index === i ? 'border-[#9E784B]' : 'border-transparent opacity-70'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className="text-sm font-semibold text-[#475569] shrink-0">
+                  {lightbox.index + 1} / {lightbox.images.length}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

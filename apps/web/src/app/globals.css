@@ -5,10 +5,21 @@
 html,
 body {
   background-color: #ffffff;
-  color: #111111;
-  font-size: 14px;
-  line-height: 1.6;
-  font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #0f172a;
+  font-size: 15px;
+  line-height: 1.65;
+  letter-spacing: 0.015em;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: subpixel-antialiased;
+}
+
+/* 提升全站小字可读性，避免在 Windows 屏上发虚 */
+.text-xs {
+  font-size: 0.84375rem !important; /* 13.5px */
+  line-height: 1.5 !important;
+}
+.text-sm {
+  font-size: 0.9375rem !important; /* 15px */
+  line-height: 1.6 !important;
 }
