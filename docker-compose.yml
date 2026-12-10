@@ -70,8 +70,15 @@ services:
       API_DOMAIN: ${API_DOMAIN:-api.aikstar.cn}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.aikstar.cn}
     volumes:
-      - ./deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/nginx/default.conf.template:/etc/nginx/custom/http.conf.template:ro
+      - ./deploy/nginx/https.conf.template:/etc/nginx/custom/https.conf.template:ro
       - ./deploy/certs:/etc/nginx/certs:ro
+    command: >
+      sh -c 'if [ -f /etc/nginx/certs/fullchain.pem ] && [ -f /etc/nginx/certs/privkey.pem ]; then
+        cp /etc/nginx/custom/https.conf.template /etc/nginx/templates/default.conf.template;
+      else
+        cp /etc/nginx/custom/http.conf.template /etc/nginx/templates/default.conf.template;
+      fi && exec /docker-entrypoint.sh nginx -g "daemon off;"'
     depends_on:
       - web
       - admin
