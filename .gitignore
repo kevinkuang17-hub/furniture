@@ -1,0 +1,19 @@
+# 依赖与构建产物
+node_modules/
+.next/
+dist/
+build/
+out/
+
+# 敏感环境变量与证书（严禁提交到 GitHub）
+.env
+.env.local
+.env.production
+deploy/certs/*
+!deploy/certs/.gitkeep
+
+# 本地媒体缓存与日志
+deploy/media/
+*.log
+.DS_Store
+Thumbs.db

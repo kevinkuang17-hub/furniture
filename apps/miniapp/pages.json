@@ -1,0 +1,26 @@
+{
+  "pages": [
+    { "path": "pages/index/index", "style": { "navigationBarTitleText": "Aikstar 极简家具" } },
+    { "path": "pages/videos/index", "style": { "navigationBarTitleText": "视频逛逛", "navigationStyle": "custom" } },
+    { "path": "pages/custom/index", "style": { "navigationBarTitleText": "高端整家定制" } },
+    { "path": "pages/mine/index", "style": { "navigationBarTitleText": "我的定制与服务" } }
+  ],
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "Aikstar 极简家具",
+    "navigationBarBackgroundColor": "#FFFFFF",
+    "backgroundColor": "#F6F5F2"
+  },
+  "tabBar": {
+    "color": "#8C867E",
+    "selectedColor": "#181818",
+    "backgroundColor": "#FFFFFF",
+    "borderStyle": "black",
+    "list": [
+      { "pagePath": "pages/index/index", "text": "首页" },
+      { "pagePath": "pages/videos/index", "text": "视频逛逛" },
+      { "pagePath": "pages/custom/index", "text": "高端定制" },
+      { "pagePath": "pages/mine/index", "text": "我的" }
+    ]
+  }
+}

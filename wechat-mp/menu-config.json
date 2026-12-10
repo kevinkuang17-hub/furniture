@@ -1,0 +1,29 @@
+{
+  "description": "Aikstar 极简家具微信公众号（服务号）标准自定义菜单配置 — 参考林氏木业私域引流结构，域名可通过后台自动同步更新",
+  "button": [
+    {
+      "name": "逛极简家具",
+      "sub_button": [
+        { "type": "view", "name": "极简官网首页", "url": "https://www.aikstar.cn" },
+        { "type": "view", "name": "产品展览馆", "url": "https://www.aikstar.cn/#exhibition" },
+        { "type": "view", "name": "24款预设实拍", "url": "https://www.aikstar.cn/#products" }
+      ]
+    },
+    {
+      "name": "高端定制",
+      "sub_button": [
+        { "type": "view", "name": "在线高定选配", "url": "https://www.aikstar.cn/custom" },
+        { "type": "view", "name": "0元预约免费量尺", "url": "https://www.aikstar.cn/#measure" },
+        { "type": "view", "name": "免费领材质小样礼盒", "url": "https://www.aikstar.cn/custom" }
+      ]
+    },
+    {
+      "name": "我的服务",
+      "sub_button": [
+        { "type": "view", "name": "下载 App / 小程序", "url": "https://www.aikstar.cn/download" },
+        { "type": "view", "name": "合作伙伴与招商加盟", "url": "https://www.aikstar.cn/#partners" },
+        { "type": "view", "name": "联系方式与在线客服", "url": "https://www.aikstar.cn/#contact" }
+      ]
+    }
+  ]
+}

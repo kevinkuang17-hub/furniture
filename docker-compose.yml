@@ -1,0 +1,84 @@
+version: "3.9"
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: aikstar-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-AikstarRoot@2026StrongPwd}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-aikstar_furniture}
+      MYSQL_USER: ${MYSQL_USER:-aikstar}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-Aikstar@2026StrongPwd}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+
+  redis:
+    image: redis:7-alpine
+    container_name: aikstar-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-AikstarRedis@2026}
+    volumes:
+      - redis_data:/data
+
+  api:
+    build: ./apps/api
+    container_name: aikstar-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      - mysql
+      - redis
+    ports:
+      - "4000:4000"
+
+  web:
+    build: ./apps/web
+    container_name: aikstar-web
+    restart: unless-stopped
+    environment:
+      INTERNAL_API_URL: http://api:4000
+      NEXT_PUBLIC_PRIMARY_DOMAIN: ${PRIMARY_DOMAIN:-aikstar.cn}
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+  admin:
+    build: ./apps/admin
+    container_name: aikstar-admin
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3001:80"
+
+  nginx:
+    image: nginx:alpine
+    container_name: aikstar-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PRIMARY_DOMAIN: ${PRIMARY_DOMAIN:-aikstar.cn}
+      WWW_DOMAIN: ${WWW_DOMAIN:-www.aikstar.cn}
+      API_DOMAIN: ${API_DOMAIN:-api.aikstar.cn}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.aikstar.cn}
+    volumes:
+      - ./deploy/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+    depends_on:
+      - web
+      - admin
+      - api
+
+volumes:
+  mysql_data:
+  redis_data:

@@ -1,0 +1,57 @@
+# Aikstar 极简家具 — 支持环境变量动态替换的 Nginx 反向代理模板
+# 默认域名：aikstar.cn（执行 ./scripts/switch-domain.sh 新域名 即可零代码切换）
+
+server {
+    listen 80;
+    server_name ${PRIMARY_DOMAIN} ${WWW_DOMAIN};
+
+    client_max_body_size 200M;
+
+    location /api/ {
+        proxy_pass http://api:4000/api/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        proxy_pass http://web:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+server {
+    listen 80;
+    server_name ${API_DOMAIN};
+
+    client_max_body_size 200M;
+
+    location / {
+        proxy_pass http://api:4000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+
+server {
+    listen 80;
+    server_name ${ADMIN_DOMAIN};
+
+    location /api/ {
+        proxy_pass http://api:4000/api/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+
+    location / {
+        proxy_pass http://admin:80;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}

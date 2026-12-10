@@ -1,0 +1,25 @@
+{
+  "name": "@aikstar/admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aikstar 极简家具统一管理后台（BI 驾驶舱 / 高定与商品 / CRM / 收款开关 / 短信 / 全端分发下载 / 动态域名）",
+  "scripts": {
+    "dev": "vite --port 3001",
+    "build": "vite build",
+    "preview": "vite preview --port 3001"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.1",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.19",
+    "postcss": "^8.4.39",
+    "tailwindcss": "^3.4.4",
+    "typescript": "^5.5.4",
+    "vite": "^5.4.0"
+  }
+}

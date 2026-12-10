@@ -1,0 +1,28 @@
+name: Deploy Aikstar to Huawei Cloud ECS
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH to Huawei Cloud ECS
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.ECS_HOST }}
+          username: ${{ secrets.ECS_USER }}
+          key: ${{ secrets.ECS_SSH_KEY }}
+          port: ${{ secrets.ECS_PORT || 22 }}
+          script: |
+            set -e
+            if [ ! -d "/opt/aikstar-furniture/.git" ]; then
+              git clone https://github.com/${{ github.repository }}.git /opt/aikstar-furniture
+            fi
+            cd /opt/aikstar-furniture
+            git fetch origin main
+            git reset --hard origin/main
+            chmod +x scripts/deploy.sh scripts/switch-domain.sh
+            bash scripts/deploy.sh ${{ secrets.PRIMARY_DOMAIN || 'aikstar.cn' }}
