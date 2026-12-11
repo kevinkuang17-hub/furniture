@@ -74,7 +74,7 @@ services:
       - ./deploy/nginx/https.conf.template:/etc/nginx/custom/https.conf.template:ro
       - ./deploy/certs:/etc/nginx/certs:ro
     command: >
-      sh -c 'if [ -f /etc/nginx/certs/fullchain.pem ] && [ -f /etc/nginx/certs/privkey.pem ]; then
+      sh -c 'mkdir -p /etc/nginx/templates && if [ -f /etc/nginx/certs/fullchain.pem ] && [ -f /etc/nginx/certs/privkey.pem ]; then
         cp /etc/nginx/custom/https.conf.template /etc/nginx/templates/default.conf.template;
       else
         cp /etc/nginx/custom/http.conf.template /etc/nginx/templates/default.conf.template;
