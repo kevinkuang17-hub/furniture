@@ -883,6 +883,69 @@ app.post('/api/admin/auth/change-password', requireAdminAuth, (req, res) => {
   res.json({ ok: true, require2FA: adminAuthConfig.require2FA, message: '管理员安全设置已保存并立即生效' });
 });
 
+// 登录页忘记密码：通过管理员绑定手机号 + 短信验证码安全重置密码
+app.post('/api/admin/auth/send-reset-sms', async (req, res) => {
+  const { phone } = req.body || {};
+  if (!phone || String(phone) !== adminAuthConfig.adminPhone) {
+    return res.status(400).json({ ok: false, message: '输入的手机号与管理员绑定安全手机不匹配' });
+  }
+  const result = await sendVerificationSms(adminAuthConfig.adminPhone, 'security', runtimeSettings.smsConfig);
+  res.status(result.ok ? 200 : 429).json({ ok: result.ok, message: result.message });
+});
+
+app.post('/api/admin/auth/reset-password-sms', (req, res) => {
+  const { phone, smsCode, newPassword } = req.body || {};
+  if (String(phone) !== adminAuthConfig.adminPhone) {
+    return res.status(400).json({ ok: false, message: '手机号不匹配' });
+  }
+  if (!smsCode || !verifySmsCode(adminAuthConfig.adminPhone, 'security', String(smsCode))) {
+    return res.status(400).json({ ok: false, message: '短信验证码错误或已过期' });
+  }
+  if (!newPassword || String(newPassword).length < 6) {
+    return res.status(400).json({ ok: false, message: '新密码长度至少为 6 位' });
+  }
+  adminAuthConfig.passwordHash = hashPwd(String(newPassword));
+  activeTokens.clear(); // 强制踢出旧会话
+  addAudit(adminAuthConfig.username, 'RESET_ADMIN_PASSWORD_SMS', '通过管理员绑定手机短信验证码重置了登录密码');
+  res.json({ ok: true, message: '管理员密码已重置成功，请使用新密码登录' });
+});
+
+// 一键清除预配演示数据（支持分项勾选或全部清空，上线正式录入企业真实数据前使用）
+app.post('/api/admin/data/clear-presets', requireAdminAuth, (req, res) => {
+  const { confirmText, targets = {} } = req.body || {};
+  if (String(confirmText).trim().toUpperCase() !== 'CLEAR') {
+    return res.status(400).json({ ok: false, message: '请输入确认口令 CLEAR 以防止误清除数据' });
+  }
+  const cleared: string[] = [];
+  if (targets.products) {
+    PRESET_PRODUCTS.splice(0, PRESET_PRODUCTS.length);
+    cleared.push('预设商品库');
+  }
+  if (targets.leads) {
+    crmLeads.splice(0, crmLeads.length);
+    cleared.push('预约量尺线索');
+  }
+  if (targets.orders) {
+    ordersStore.splice(0, ordersStore.length);
+    cleared.push('演示订单');
+  }
+  if (targets.vehicles) {
+    driverVehiclesStore.splice(0, driverVehiclesStore.length);
+    cleared.push('自配司机与车辆');
+  }
+  if (targets.visits) {
+    visitLogs.splice(0, visitLogs.length);
+    totalSiteVisits = 0;
+    uniqueIps.clear();
+    cleared.push('访问统计与访客日志');
+  }
+  if (cleared.length === 0) {
+    return res.status(400).json({ ok: false, message: '请至少勾选一项要清除的预配数据' });
+  }
+  addAudit((req as any).adminUser.username, 'CLEAR_PRESET_DATA', `一键清除了预配数据：${cleared.join('、')}`);
+  res.json({ ok: true, cleared, message: `已成功一键清除：${cleared.join('、')}！现在可开始录入您的正式业务数据。` });
+});
+
 // ==================== 5. 统一管理后台全量数据与管理 API（全部受登录+2FA保护） ====================
 app.get('/api/admin/dashboard', requireAdminAuth, (_req, res) => {
   const totalProductViews = PRESET_PRODUCTS.reduce((acc, p) => acc + p.viewCount, 0);

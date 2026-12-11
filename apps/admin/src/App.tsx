@@ -87,7 +87,16 @@ export default function App() {
   const [autoDispatch, setAutoDispatch] = useState(true);
 
   // 修改密码/2FA手机与开关表单
-  const [secForm, setSecForm] = useState({ oldPassword: '', newPassword: '', adminPhone: '', require2FA: false });
+  const [secForm, setSecForm] = useState({ oldPassword: '', newPassword: '', confirmPassword: '', adminPhone: '', require2FA: false });
+
+  // 忘记密码重置弹窗状态
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetForm, setResetForm] = useState({ phone: '', smsCode: '', newPassword: '' });
+  const [resetMsg, setResetMsg] = useState('');
+
+  // 一键清除预配数据状态
+  const [clearTargets, setClearTargets] = useState({ products: true, leads: true, orders: true, vehicles: true, visits: true });
+  const [clearConfirmText, setClearConfirmText] = useState('');
 
   // 高清图片灯箱预览状态（支持单图或多图画廊切换）
   const [lightbox, setLightbox] = useState<{ title: string; subtitle?: string; images: string[]; index: number } | null>(null);
@@ -246,6 +255,10 @@ export default function App() {
 
   async function handleChangeSecurity(e: React.FormEvent) {
     e.preventDefault();
+    if (secForm.newPassword && secForm.newPassword !== secForm.confirmPassword) {
+      showToast('两次输入的新密码不一致，请核对');
+      return;
+    }
     const res = await fetch('/api/admin/auth/change-password', {
       method: 'POST',
       headers: authHeaders(),
@@ -253,8 +266,52 @@ export default function App() {
     });
     const json = await res.json();
     showToast(json.message || '安全配置已更新');
-    if (json.ok) setSecForm((prev) => ({ ...prev, oldPassword: '', newPassword: '', adminPhone: '' }));
+    if (json.ok) setSecForm((prev) => ({ ...prev, oldPassword: '', newPassword: '', confirmPassword: '', adminPhone: '' }));
     loadDashboard();
+  }
+
+  async function handleSendResetSms() {
+    setResetMsg('');
+    const res = await fetch('/api/admin/auth/send-reset-sms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: resetForm.phone })
+    });
+    const json = await res.json();
+    setResetMsg(json.message || '已发送');
+  }
+
+  async function handleResetPasswordBySms(e: React.FormEvent) {
+    e.preventDefault();
+    setResetMsg('');
+    const res = await fetch('/api/admin/auth/reset-password-sms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(resetForm)
+    });
+    const json = await res.json();
+    setResetMsg(json.message || '');
+    if (json.ok) {
+      setTimeout(() => {
+        setResetModalOpen(false);
+        setResetForm({ phone: '', smsCode: '', newPassword: '' });
+        setAuthMsg('密码已重置成功，请使用新密码登录');
+      }, 1200);
+    }
+  }
+
+  async function handleClearPresetData() {
+    const res = await fetch('/api/admin/data/clear-presets', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ confirmText: clearConfirmText, targets: clearTargets })
+    });
+    const json = await res.json();
+    showToast(json.message || '操作完成');
+    if (json.ok) {
+      setClearConfirmText('');
+      loadDashboard();
+    }
   }
 
   // 官网可视化楼层移动与保存
@@ -580,6 +637,15 @@ export default function App() {
                 >
                   安全登录后台
                 </button>
+                <div className="text-right">
+                  <button
+                    type="button"
+                    onClick={() => { setResetMsg(''); setResetModalOpen(true); }}
+                    className="text-xs font-medium text-[#9E784B] hover:underline cursor-pointer"
+                  >
+                    忘记密码？通过绑定手机重置 →
+                  </button>
+                </div>
               </form>
             ) : (
               <form onSubmit={handleVerify2FA} className="space-y-5 bg-white p-7 rounded-2xl border border-[#E5E0D6] shadow-sm">
@@ -630,6 +696,29 @@ export default function App() {
             所有管理操作均受 RBAC 权限控制与安全审计日志全程记录
           </div>
         </div>
+
+        {/* 忘记密码：短信验证码重置密码弹窗 */}
+        {resetModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+            <form onSubmit={handleResetPasswordBySms} className="bg-white rounded-2xl max-w-md w-full p-7 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-[#111111]">重置管理员后台密码</h3>
+                <button type="button" onClick={() => setResetModalOpen(false)} className="text-[#555] cursor-pointer">✕</button>
+              </div>
+              <p className="text-xs text-[#475569]">输入管理员绑定的安全手机号并验证短信码即可重置密码（也可在服务器执行 scripts/reset-admin-password.sh 强制重置）。</p>
+              <div className="space-y-3">
+                <input required value={resetForm.phone} onChange={(e) => setResetForm({ ...resetForm, phone: e.target.value })} placeholder="管理员绑定手机号" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                <div className="flex gap-2">
+                  <input required value={resetForm.smsCode} onChange={(e) => setResetForm({ ...resetForm, smsCode: e.target.value })} placeholder="6位短信验证码" className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                  <button type="button" onClick={handleSendResetSms} className="px-4 py-2.5 rounded-xl border border-[#111111] font-semibold whitespace-nowrap cursor-pointer">获取验证码</button>
+                </div>
+                <input required type="password" value={resetForm.newPassword} onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })} placeholder="设置新密码（至少 6 位）" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+              </div>
+              {resetMsg && <div className="p-3 rounded-xl bg-[#FAF5EE] text-xs font-medium text-[#7A5930]">{resetMsg}</div>}
+              <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">确认重置管理员密码</button>
+            </form>
+          </div>
+        )}
       </div>
     );
   }
@@ -1526,53 +1615,110 @@ export default function App() {
           </div>
         )}
 
-        {/* 8. 管理员密码 + 二次认证安全设置与审计日志 */}
+        {/* 8. 管理员密码重置 + 2FA + 一键清除预配数据 + 审计日志 */}
         {tab === 'security' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <form onSubmit={handleChangeSecurity} className="lg:col-span-5 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-5">
-              <h2 className="text-base font-bold">管理员密码与二次认证 (2FA) 设置</h2>
-              <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E0D6] flex items-center justify-between gap-3">
-                <div>
-                  <div className="font-semibold text-[#111111]">启用登录二次安全认证 (2FA)</div>
-                  <div className="text-xs text-[#475569] mt-0.5">
-                    {secForm.require2FA ? '已开启：下次登录需校验绑定手机 6 位短信安全码' : '已关闭：仅需管理员账号密码即可直接登录'}
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <form onSubmit={handleChangeSecurity} className="lg:col-span-6 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-5">
+                <h2 className="text-base font-bold">1. 管理员密码重置与二次认证 (2FA) 设置</h2>
+                <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E0D6] flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-semibold text-[#111111]">启用登录二次安全认证 (2FA)</div>
+                    <div className="text-xs text-[#475569] mt-0.5">
+                      {secForm.require2FA ? '已开启：下次登录需校验绑定手机 6 位短信安全码' : '已关闭：仅需管理员账号密码即可直接登录'}
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 font-semibold cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      className="w-5 h-5 accent-[#9E784B]"
+                      checked={secForm.require2FA}
+                      onChange={(e) => setSecForm({ ...secForm, require2FA: e.target.checked })}
+                    />
+                    <span>{secForm.require2FA ? '开启' : '关闭'}</span>
+                  </label>
+                </div>
+                <div className="text-sm text-[#475569]">
+                  当前账号：<b className="text-[#111]">{data?.securityInfo?.username}</b> · 2FA 手机：<b className="font-mono">{data?.securityInfo?.maskedAdminPhone}</b>
+                </div>
+                <div className="space-y-3 text-sm">
+                  <div>
+                    <label className="block text-[#334155] font-medium mb-1">原登录密码（修改密码时必填）</label>
+                    <input type="password" value={secForm.oldPassword} onChange={(e) => setSecForm({ ...secForm, oldPassword: e.target.value })} placeholder="验证原密码" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[#334155] font-medium mb-1">新登录密码（至少 6 位）</label>
+                      <input type="password" value={secForm.newPassword} onChange={(e) => setSecForm({ ...secForm, newPassword: e.target.value })} placeholder="输入新密码" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                    </div>
+                    <div>
+                      <label className="block text-[#334155] font-medium mb-1">确认新密码</label>
+                      <input type="password" value={secForm.confirmPassword} onChange={(e) => setSecForm({ ...secForm, confirmPassword: e.target.value })} placeholder="再次输入新密码" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[#334155] font-medium mb-1">绑定 2FA / 找回密码手机号</label>
+                    <input value={secForm.adminPhone} onChange={(e) => setSecForm({ ...secForm, adminPhone: e.target.value })} placeholder="11 位管理员手机号" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
                   </div>
                 </div>
-                <label className="flex items-center gap-2 font-semibold cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    className="w-5 h-5 accent-[#9E784B]"
-                    checked={secForm.require2FA}
-                    onChange={(e) => setSecForm({ ...secForm, require2FA: e.target.checked })}
-                  />
-                  <span>{secForm.require2FA ? '开启' : '关闭'}</span>
-                </label>
-              </div>
-              <div className="text-sm text-[#475569]">
-                当前账号：<b className="text-[#111]">{data?.securityInfo?.username}</b> · 2FA 手机：<b className="font-mono">{data?.securityInfo?.maskedAdminPhone}</b>
-              </div>
-              <div className="space-y-3.5 text-sm">
-                <div>
-                  <label className="block text-[#334155] font-medium mb-1">原登录密码（修改密码时必填）</label>
-                  <input type="password" value={secForm.oldPassword} onChange={(e) => setSecForm({ ...secForm, oldPassword: e.target.value })} placeholder="验证原密码" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
-                </div>
-                <div>
-                  <label className="block text-[#334155] font-medium mb-1">新登录密码（至少 6 位，不修改请留空）</label>
-                  <input type="password" value={secForm.newPassword} onChange={(e) => setSecForm({ ...secForm, newPassword: e.target.value })} placeholder="输入新登录密码" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
-                </div>
-                <div>
-                  <label className="block text-[#334155] font-medium mb-1">绑定 2FA 二次认证手机号</label>
-                  <input value={secForm.adminPhone} onChange={(e) => setSecForm({ ...secForm, adminPhone: e.target.value })} placeholder="11 位管理员手机号" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
-                </div>
-              </div>
-              <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white text-sm font-semibold cursor-pointer">
-                保存管理员安全与 2FA 设置
-              </button>
-            </form>
+                <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white text-sm font-semibold cursor-pointer">
+                  保存新密码与 2FA 安全设置
+                </button>
+              </form>
 
-            <div className="lg:col-span-7 bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-3">
-              <h2 className="text-sm font-bold">RBAC 安全操作与敏感查阅审计日志</h2>
-              <div className="space-y-2 text-xs max-h-96 overflow-y-auto">
+              {/* 一键清除预配演示数据卡片 */}
+              <div className="lg:col-span-6 bg-white rounded-2xl p-6 border-2 border-red-200 space-y-5">
+                <div>
+                  <h2 className="text-base font-bold text-red-700">2. ⚠️ 一键清除预配演示数据（正式上线前清理）</h2>
+                  <p className="text-xs text-[#475569] mt-1">
+                    勾选需要清空的预配测试数据后，输入确认口令 <b className="font-mono text-red-700">CLEAR</b> 即可一键清零，随后通过「一键智能导入」录入您的正式商品与业务数据。
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-sm">
+                  {[
+                    { k: 'products', label: `预配极简商品库（当前 ${data?.products?.length || 0} 款）` },
+                    { k: 'leads', label: `预配预约量尺线索（当前 ${data?.leads?.length || 0} 条）` },
+                    { k: 'orders', label: `预配演示订单（当前 ${data?.orders?.length || 0} 笔）` },
+                    { k: 'vehicles', label: `预配自配司机与车辆（当前 ${data?.driverVehicles?.length || 0} 辆）` },
+                    { k: 'visits', label: `历史访问统计与访客日志` }
+                  ].map((item) => (
+                    <label key={item.k} className="flex items-center gap-2.5 p-3 rounded-xl bg-red-50/60 border border-red-100 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="w-4 h-4 accent-red-600"
+                        checked={(clearTargets as any)[item.k]}
+                        onChange={(e) => setClearTargets({ ...clearTargets, [item.k]: e.target.checked })}
+                      />
+                      <span className="font-medium text-[#111111]">{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="space-y-2.5 pt-2">
+                  <label className="block text-xs font-bold text-red-700">防误删确认：请输入 CLEAR 后点击清除</label>
+                  <div className="flex gap-3">
+                    <input
+                      value={clearConfirmText}
+                      onChange={(e) => setClearConfirmText(e.target.value)}
+                      placeholder="输入 CLEAR"
+                      className="flex-1 px-4 py-2.5 rounded-xl border border-red-300 font-mono uppercase"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleClearPresetData}
+                      className="px-6 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      一键清除选中数据
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl p-6 border border-[#E5E0D6] space-y-3">
+              <h2 className="text-base font-bold">3. RBAC 安全操作与敏感查阅审计日志</h2>
+              <div className="space-y-2 text-xs max-h-80 overflow-y-auto">
                 {(data?.auditLogs || []).map((log: any) => (
                   <div key={log.id} className="p-3 rounded-xl bg-[#FAF9F6] flex justify-between gap-3">
                     <div>
