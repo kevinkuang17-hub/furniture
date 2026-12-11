@@ -257,6 +257,76 @@ const distributions = [
   }
 ];
 
+// 后台预设量尺底图模板库（房子户型图 / 家具标准底图，支持后台随时新增管理）
+const measureTemplates = [
+  {
+    id: 1,
+    code: 'wardrobe_wall',
+    name: '卧室一门到顶衣柜墙面',
+    category: '家具底图',
+    imageUrl: 'https://images.unsplash.com/photo-1558997519-83ea9252edf8?auto=format&fit=crop&w=1200&q=85',
+    defaultW: '3400',
+    defaultH: '2750',
+    defaultD: '600',
+    tip: '请重点测量顶部空调梁高度与踢脚线厚度'
+  },
+  {
+    id: 2,
+    code: 'living_sofa_wall',
+    name: '客厅意式极简沙发背景墙',
+    category: '房子空间',
+    imageUrl: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1200&q=85',
+    defaultW: '4200',
+    defaultH: '2800',
+    defaultD: '1050',
+    tip: '请测量沙发墙净宽、电梯门/入户门尺寸确保进场'
+  },
+  {
+    id: 3,
+    code: 'l_kitchen',
+    name: 'L型极简岛台整体橱柜',
+    category: '家具底图',
+    imageUrl: 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=1200&q=85',
+    defaultW: '3600',
+    defaultH: '2400',
+    defaultD: '650',
+    tip: '请标注燃气表、下水管及烟道中心距墙尺寸'
+  },
+  {
+    id: 4,
+    code: 'walk_in_closet',
+    name: '金属铝框玻璃步入式衣帽间',
+    category: '房子空间',
+    imageUrl: 'https://images.unsplash.com/photo-1616594039964-ae9021a400a0?auto=format&fit=crop&w=1200&q=85',
+    defaultW: '2800',
+    defaultH: '2750',
+    defaultD: '1800',
+    tip: '请分别复核三面墙垂直度与 220V 灯带电源留位'
+  },
+  {
+    id: 5,
+    code: 'dining_room',
+    name: '极简岩板餐桌与餐边柜空间',
+    category: '房子空间',
+    imageUrl: 'https://images.unsplash.com/photo-1617806118233-18e1de247200?auto=format&fit=crop&w=1200&q=85',
+    defaultW: '3200',
+    defaultH: '2700',
+    defaultD: '450',
+    tip: '请测量餐边柜水吧台轨道插座离地高度'
+  },
+  {
+    id: 6,
+    code: 'entryway_cabinet',
+    name: '入户悬空极简玄关柜底图',
+    category: '家具底图',
+    imageUrl: 'https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=1200&q=85',
+    defaultW: '1800',
+    defaultH: '2700',
+    defaultD: '380',
+    tip: '请标注强弱电箱位置与底部 180mm 悬空区'
+  }
+];
+
 // 量尺师傅与业务员团队（支持系统自动派单）
 const staffMembers = [
   { id: 1, name: '陈砚舟', role: '首席量尺设计师', phone: '13825558801', region: '深圳/东莞', activeTasks: 1, online: true },
@@ -280,12 +350,14 @@ const crmLeads: {
   assignedStaffPhone?: string;
   dispatchStatus: 'unassigned' | 'dispatched' | 'accepted' | 'onsite_done';
   measureRecord?: {
-    templateType: 'wardrobe_wall' | 'living_sofa_wall' | 'l_kitchen';
+    templateType: string;
+    templateName?: string;
     widthMm: string;
     heightMm: string;
     depthMm: string;
     beamObstacleNote: string;
     socketNote: string;
+    generatedBlueprint?: string;
     photos: string[];
     recordedAt: string;
   };
@@ -642,6 +714,51 @@ app.get('/api/user/orders', (req, res) => {
   });
 });
 
+// ==================== 3.7 师傅/业务员微信或浏览器直开量尺工单链接接口 ====================
+app.get('/api/measure-task/:leadNo', (req, res) => {
+  const lead = crmLeads.find((l) => l.leadNo === req.params.leadNo);
+  if (!lead) return res.status(404).json({ ok: false, message: '未找到该量尺工单，请核对链接' });
+  res.json({
+    ok: true,
+    lead,
+    templates: measureTemplates,
+    brandName: runtimeSettings.brandInfo.brandName
+  });
+});
+
+app.post('/api/measure-task/:leadNo/accept', (req, res) => {
+  const lead = crmLeads.find((l) => l.leadNo === req.params.leadNo);
+  if (!lead) return res.status(404).json({ ok: false, message: '工单不存在' });
+  const staffName = req.body?.staffName || lead.assignedDesigner;
+  lead.assignedDesigner = String(staffName);
+  lead.dispatchStatus = 'accepted';
+  lead.status = 'contacted';
+  addAudit(String(staffName), 'STAFF_ACCEPT_MEASURE', `师傅通过分享链接接单：${lead.leadNo}`);
+  res.json({ ok: true, lead, message: `接单成功！请及时联系客户 ${lead.customerName} 预约上门量尺。` });
+});
+
+app.post('/api/measure-task/:leadNo/submit', (req, res) => {
+  const lead = crmLeads.find((l) => l.leadNo === req.params.leadNo);
+  if (!lead) return res.status(404).json({ ok: false, message: '工单不存在' });
+  const b = req.body || {};
+  lead.measureRecord = {
+    templateType: String(b.templateType || 'wardrobe_wall'),
+    templateName: String(b.templateName || '标准量尺底图'),
+    widthMm: String(b.widthMm || ''),
+    heightMm: String(b.heightMm || ''),
+    depthMm: String(b.depthMm || ''),
+    beamObstacleNote: String(b.beamObstacleNote || ''),
+    socketNote: String(b.socketNote || ''),
+    generatedBlueprint: b.generatedBlueprint ? String(b.generatedBlueprint) : undefined,
+    photos: Array.isArray(b.photos) ? b.photos.slice(0, 6) : [],
+    recordedAt: nowStr()
+  };
+  lead.dispatchStatus = 'onsite_done';
+  lead.status = 'measured';
+  addAudit(lead.assignedDesigner || '师傅', 'SUBMIT_MEASURE_BLUEPRINT', `通过分享工单提交量尺图纸与尺寸：${lead.leadNo} (${lead.measureRecord.widthMm}×${lead.measureRecord.heightMm}×${lead.measureRecord.depthMm}mm)`);
+  res.json({ ok: true, lead, message: '量尺标注图纸与现场照片已成功提交并同步至公司后台！' });
+});
+
 // 客户端公开查询自己的订单、物流状态与自配送车辆实时定位
 app.get('/api/orders/track', (req, res) => {
   const query = String(req.query.q || '').trim();
@@ -989,7 +1106,12 @@ app.get('/api/admin/dashboard', requireAdminAuth, (_req, res) => {
     ],
     visitLogs: visitLogs.slice(0, 50),
     products: PRESET_PRODUCTS,
-    leads: crmLeads.map((l) => ({ ...l, phone: maskPhone(l.phone) })),
+    leads: crmLeads.map((l) => ({
+      ...l,
+      phone: maskPhone(l.phone),
+      shareLink: `${getBaseUrl()}/measure/${l.leadNo}`
+    })),
+    measureTemplates,
     staffMembers,
     orders: ordersStore.map((o) => ({
       ...o,
@@ -1081,6 +1203,35 @@ app.post('/api/admin/vehicles', requireAdminAuth, (req, res) => {
   driverVehiclesStore.unshift(v);
   addAudit((req as any).adminUser.username, 'ADD_VEHICLE', `新增自配送车辆 ${v.plateNumber} (${v.driverName})`);
   res.json({ ok: true, vehicle: v, message: '司机与车辆资料已添加' });
+});
+
+// 后台管理预设房子/家具量尺底图模板（新增 / 删除）
+app.post('/api/admin/measure-templates', requireAdminAuth, (req, res) => {
+  const b = req.body || {};
+  if (!b.name || !b.imageUrl) return res.status(400).json({ ok: false, message: '请填写底图名称与高清图片 URL' });
+  const nextId = measureTemplates.reduce((m, t) => Math.max(m, t.id), 0) + 1;
+  const tpl = {
+    id: nextId,
+    code: `tpl_${nextId}`,
+    name: String(b.name),
+    category: String(b.category || '房子空间'),
+    imageUrl: String(b.imageUrl),
+    defaultW: String(b.defaultW || '3200'),
+    defaultH: String(b.defaultH || '2750'),
+    defaultD: String(b.defaultD || '600'),
+    tip: String(b.tip || '请填写精确毫米尺寸并核对墙体垂直度')
+  };
+  measureTemplates.unshift(tpl);
+  addAudit((req as any).adminUser.username, 'ADD_MEASURE_TEMPLATE', `新增预设量尺底图：${tpl.name}`);
+  res.json({ ok: true, template: tpl, message: '已添加到预设房子/家具量尺底图库' });
+});
+
+app.delete('/api/admin/measure-templates/:id', requireAdminAuth, (req, res) => {
+  const idx = measureTemplates.findIndex((t) => t.id === Number(req.params.id));
+  if (idx === -1) return res.status(404).json({ ok: false, message: '底图不存在' });
+  const [removed] = measureTemplates.splice(idx, 1);
+  addAudit((req as any).adminUser.username, 'DELETE_MEASURE_TEMPLATE', `删除预设量尺底图：${removed.name}`);
+  res.json({ ok: true, message: '底图已删除' });
 });
 
 // 后台一键导出订单明细 CSV (支持自定义抬头、发货单位、收款单位、收货人、货物明细与送货司机资料)

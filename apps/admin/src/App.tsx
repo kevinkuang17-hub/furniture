@@ -46,8 +46,11 @@ export default function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importText, setImportText] = useState('');
 
-  // 量尺图纸与尺寸留底弹窗
+  // 量尺图纸与尺寸留底弹窗 & 带链接分享弹窗 & 预设底图管理弹窗
   const [measureModalLead, setMeasureModalLead] = useState<any>(null);
+  const [shareLeadModal, setShareLeadModal] = useState<any>(null);
+  const [tplModalOpen, setTplModalOpen] = useState(false);
+  const [newTpl, setNewTpl] = useState({ name: '', category: '房子空间', imageUrl: '', defaultW: '3200', defaultH: '2750', defaultD: '600', tip: '' });
   const [measureForm, setMeasureForm] = useState({
     templateType: 'wardrobe_wall',
     widthMm: '3400',
@@ -437,9 +440,28 @@ export default function App() {
   }
 
   function shareLeadToStaff(l: any) {
-    const text = `【Aikstar 量尺派单通知】单号：${l.leadNo}\n客户：${l.customerName}（请登录后台查明文电话）\n地址/面积：${l.city || '-'} ${l.areaSqm || '-'}\n风格需求：${l.stylePreference}\n指派师傅：${l.assignedDesigner}\n备注：${l.remark || '请尽快联系客户预约上门量尺并拍照留底'}`;
-    navigator.clipboard?.writeText(text);
-    showToast(`已复制工单 ${l.leadNo} 派单文案，可直接粘贴发微信给业务员/师傅！`);
+    setShareLeadModal(l);
+  }
+
+  async function handleAddMeasureTemplate(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch('/api/admin/measure-templates', {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify(newTpl)
+    });
+    const json = await res.json();
+    showToast(json.message || '底图已添加');
+    if (json.ok) {
+      setNewTpl({ name: '', category: '房子空间', imageUrl: '', defaultW: '3200', defaultH: '2750', defaultD: '600', tip: '' });
+      loadDashboard();
+    }
+  }
+
+  async function handleDeleteMeasureTemplate(id: number) {
+    await fetch(`/api/admin/measure-templates/${id}`, { method: 'DELETE', headers: authHeaders() });
+    showToast('底图已删除');
+    loadDashboard();
   }
 
   async function acceptLeadOrder(l: any) {
@@ -911,17 +933,26 @@ export default function App() {
                 <h2 className="text-base font-bold">预约量尺自动派单、分享师傅与图纸尺寸留底（共 {data?.leads?.length || 0} 条）</h2>
                 <div className="text-xs text-[#475569] mt-0.5">支持一键分享工单给业务员/师傅、接单流转、按标准图纸填写毫米尺寸与现场拍照留底</div>
               </div>
-              <label className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FAF5EE] border border-[#E6D5BC] text-xs font-semibold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={autoDispatch}
-                  onChange={(e) => {
-                    setAutoDispatch(e.target.checked);
-                    saveSettings({ dispatchConfig: { autoDispatchEnabled: e.target.checked } });
-                  }}
-                />
-                <span>{autoDispatch ? '✦ 智能自动派单：已开启' : '智能自动派单：已关闭'}</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setTplModalOpen(true)}
+                  className="px-4 py-2 rounded-xl border border-[#111111] text-xs font-semibold cursor-pointer"
+                >
+                  🏠 管理预设房子 / 家具底图（{data?.measureTemplates?.length || 0} 套）
+                </button>
+                <label className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FAF5EE] border border-[#E6D5BC] text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoDispatch}
+                    onChange={(e) => {
+                      setAutoDispatch(e.target.checked);
+                      saveSettings({ dispatchConfig: { autoDispatchEnabled: e.target.checked } });
+                    }}
+                  />
+                  <span>{autoDispatch ? '✦ 智能自动派单：已开启' : '智能自动派单：已关闭'}</span>
+                </label>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
@@ -967,14 +998,25 @@ export default function App() {
                           <div className="space-y-1">
                             <div className="font-semibold text-green-700">✓ 已留底：{l.measureRecord.widthMm}×{l.measureRecord.heightMm}×{l.measureRecord.depthMm}mm</div>
                             <div className="text-[#475569]">{l.measureRecord.beamObstacleNote || '无梁柱避让'}</div>
-                            {l.measureRecord.photos?.[0] && (
-                              <img
-                                src={l.measureRecord.photos[0]}
-                                alt="量尺实拍"
-                                onClick={() => setLightbox({ title: `${l.leadNo} 现场量尺拍照留底`, subtitle: `尺寸：${l.measureRecord.widthMm}×${l.measureRecord.heightMm}×${l.measureRecord.depthMm}mm`, images: l.measureRecord.photos, index: 0 })}
-                                className="w-16 h-12 rounded object-cover border cursor-zoom-in mt-1"
-                              />
-                            )}
+                            <div className="flex gap-2 mt-1">
+                              {l.measureRecord.generatedBlueprint && (
+                                <img
+                                  src={l.measureRecord.generatedBlueprint}
+                                  alt="自动生成标注图纸"
+                                  onClick={() => setLightbox({ title: `${l.leadNo} 自动生成量尺标注图纸`, subtitle: `尺寸：${l.measureRecord.widthMm}×${l.measureRecord.heightMm}×${l.measureRecord.depthMm}mm`, images: [l.measureRecord.generatedBlueprint, ...(l.measureRecord.photos || [])], index: 0 })}
+                                  title="点击放大查看自动生成的标注图纸"
+                                  className="w-20 h-14 rounded object-cover border-2 border-[#9E784B] cursor-zoom-in"
+                                />
+                              )}
+                              {l.measureRecord.photos?.[0] && (
+                                <img
+                                  src={l.measureRecord.photos[0]}
+                                  alt="量尺实拍"
+                                  onClick={() => setLightbox({ title: `${l.leadNo} 现场量尺拍照留底`, subtitle: `尺寸：${l.measureRecord.widthMm}×${l.measureRecord.heightMm}×${l.measureRecord.depthMm}mm`, images: l.measureRecord.photos, index: 0 })}
+                                  className="w-16 h-14 rounded object-cover border cursor-zoom-in"
+                                />
+                              )}
+                            </div>
                           </div>
                         ) : (
                           <span className="text-[#64748B]">待上门测量留底</span>
@@ -1863,6 +1905,102 @@ export default function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* 分享量尺工单给师傅/业务员弹窗（带微信/浏览器直开链接 + 二维码） */}
+      {shareLeadModal && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">分享量尺工单给师傅 / 业务员 · {shareLeadModal.leadNo}</h3>
+              <button type="button" onClick={() => setShareLeadModal(null)} className="text-[#475569] cursor-pointer">✕</button>
+            </div>
+            <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E0D6] flex flex-col sm:flex-row items-center gap-4">
+              <img
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=6&data=${encodeURIComponent(shareLeadModal.shareLink || `${websiteUrl}/measure/${shareLeadModal.leadNo}`)}`}
+                alt="微信扫码接单量尺"
+                className="w-36 h-36 rounded-xl bg-white p-1.5 border shrink-0"
+              />
+              <div className="space-y-2 text-sm">
+                <div className="font-bold">微信扫一扫或点击链接直接量尺出图</div>
+                <div className="text-xs text-[#475569]">师傅无需登录后台，在微信或手机浏览器打开此链接即可确认接单、选择预设房子/家具底图、填尺寸自动出图并现场拍照提交！</div>
+                <a
+                  href={shareLeadModal.shareLink || `${websiteUrl}/measure/${shareLeadModal.leadNo}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-block text-xs font-mono text-[#9E784B] underline break-all"
+                >
+                  {shareLeadModal.shareLink || `${websiteUrl}/measure/${shareLeadModal.leadNo}`}
+                </a>
+              </div>
+            </div>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const url = shareLeadModal.shareLink || `${websiteUrl}/measure/${shareLeadModal.leadNo}`;
+                  const txt = `【Aikstar 量尺派单】单号：${shareLeadModal.leadNo}\n客户：${shareLeadModal.customerName}（${shareLeadModal.city} ${shareLeadModal.areaSqm}）\n指派师傅：${shareLeadModal.assignedDesigner}\n👉 请直接点击链接在微信/浏览器接单并自动生成量尺图纸：${url}`;
+                  navigator.clipboard?.writeText(txt);
+                  showToast('已复制带直达链接的派单文案，可直接发微信给师傅！');
+                }}
+                className="flex-1 py-3 rounded-full bg-[#111111] text-white font-semibold cursor-pointer"
+              >
+                一键复制「派单文案 + 微信可打开链接」
+              </button>
+              <a
+                href={shareLeadModal.shareLink || `${websiteUrl}/measure/${shareLeadModal.leadNo}`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-5 py-3 rounded-full border border-[#9E784B] text-[#9E784B] font-semibold"
+              >
+                立即打开预览
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 后台管理预设房子图像 / 家具图像底图库弹窗 */}
+      {tplModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold">管理预设房子图像 / 家具图像底图库（师傅量尺时直接选用）</h3>
+              <button type="button" onClick={() => setTplModalOpen(false)} className="text-[#475569] cursor-pointer">✕</button>
+            </div>
+            <form onSubmit={handleAddMeasureTemplate} className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E0D6] grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+              <input required value={newTpl.name} onChange={(e) => setNewTpl({ ...newTpl, name: e.target.value })} placeholder="底图名称（如主卧衣柜墙）*" className="px-3 py-2 rounded-lg border bg-white" />
+              <select value={newTpl.category} onChange={(e) => setNewTpl({ ...newTpl, category: e.target.value })} className="px-3 py-2 rounded-lg border bg-white">
+                <option value="房子空间">房子空间 / 户型图</option>
+                <option value="家具底图">家具标准底图</option>
+              </select>
+              <input required value={newTpl.imageUrl} onChange={(e) => setNewTpl({ ...newTpl, imageUrl: e.target.value })} placeholder="高清底图 URL *" className="px-3 py-2 rounded-lg border bg-white font-mono" />
+              <input value={newTpl.defaultW} onChange={(e) => setNewTpl({ ...newTpl, defaultW: e.target.value })} placeholder="默认宽 W(mm)" className="px-3 py-2 rounded-lg border bg-white" />
+              <input value={newTpl.defaultH} onChange={(e) => setNewTpl({ ...newTpl, defaultH: e.target.value })} placeholder="默认高 H(mm)" className="px-3 py-2 rounded-lg border bg-white" />
+              <button type="submit" className="py-2 rounded-lg bg-[#111111] text-white font-semibold cursor-pointer">+ 添加到预设底图库</button>
+            </form>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+              {(data?.measureTemplates || []).map((t: any) => (
+                <div key={t.id} className="rounded-xl overflow-hidden border border-[#E5E0D6] bg-white">
+                  <img
+                    src={t.imageUrl}
+                    alt={t.name}
+                    onClick={() => setLightbox({ title: t.name, subtitle: `${t.category} · 默认 ${t.defaultW}×${t.defaultH}×${t.defaultD}mm`, images: [t.imageUrl], index: 0 })}
+                    className="w-full h-32 object-cover cursor-zoom-in"
+                  />
+                  <div className="p-3 space-y-1">
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs text-[#9E784B] font-semibold">{t.category}</span>
+                      <button type="button" onClick={() => handleDeleteMeasureTemplate(t.id)} className="text-xs text-red-600 cursor-pointer">删除</button>
+                    </div>
+                    <div className="font-bold text-sm truncate">{t.name}</div>
+                    <div className="text-xs text-[#64748B]">默认：{t.defaultW}×{t.defaultH}×{t.defaultD}mm</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 
