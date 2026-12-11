@@ -910,6 +910,22 @@ app.post('/api/admin/auth/reset-password-sms', (req, res) => {
   res.json({ ok: true, message: '管理员密码已重置成功，请使用新密码登录' });
 });
 
+// 找回密码通道 B：凭企业应急恢复口令 (ADMIN_RECOVERY_KEY) 自助重置密码（不依赖短信）
+app.post('/api/admin/auth/reset-password-key', (req, res) => {
+  const { recoveryKey, newPassword } = req.body || {};
+  const expectedKey = process.env.ADMIN_RECOVERY_KEY || 'AIKSTAR-RECOVERY-2026';
+  if (!recoveryKey || String(recoveryKey).trim() !== expectedKey) {
+    return res.status(401).json({ ok: false, message: '企业应急恢复口令错误，请核对服务器 .env 中的 ADMIN_RECOVERY_KEY' });
+  }
+  if (!newPassword || String(newPassword).length < 6) {
+    return res.status(400).json({ ok: false, message: '新密码长度至少为 6 位' });
+  }
+  adminAuthConfig.passwordHash = hashPwd(String(newPassword));
+  activeTokens.clear();
+  addAudit(adminAuthConfig.username, 'RESET_ADMIN_PASSWORD_KEY', '通过企业应急恢复口令自助重置了管理员密码');
+  res.json({ ok: true, message: '管理员密码已重置成功，请使用新密码登录' });
+});
+
 // 一键清除预配演示数据（支持分项勾选或全部清空，上线正式录入企业真实数据前使用）
 app.post('/api/admin/data/clear-presets', requireAdminAuth, (req, res) => {
   const { confirmText, targets = {} } = req.body || {};

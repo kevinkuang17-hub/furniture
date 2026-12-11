@@ -89,10 +89,14 @@ export default function App() {
   // 修改密码/2FA手机与开关表单
   const [secForm, setSecForm] = useState({ oldPassword: '', newPassword: '', confirmPassword: '', adminPhone: '', require2FA: false });
 
-  // 忘记密码重置弹窗状态
+  // 忘记密码重置弹窗状态（支持手机短信找回 + 企业恢复口令找回）
   const [resetModalOpen, setResetModalOpen] = useState(false);
-  const [resetForm, setResetForm] = useState({ phone: '', smsCode: '', newPassword: '' });
+  const [resetMode, setResetMode] = useState<'sms' | 'key'>('sms');
+  const [resetForm, setResetForm] = useState({ phone: '', smsCode: '', recoveryKey: '', newPassword: '' });
   const [resetMsg, setResetMsg] = useState('');
+
+  // 动态品牌官网地址（解决独立后台域名点击返回官网无效的问题）
+  const [websiteUrl, setWebsiteUrl] = useState('https://home.aikstar.cn');
 
   // 一键清除预配数据状态
   const [clearTargets, setClearTargets] = useState({ products: true, leads: true, orders: true, vehicles: true, visits: true });
@@ -138,6 +142,25 @@ export default function App() {
       setSecForm((prev) => ({ ...prev, require2FA: Boolean(json.securityInfo.require2FA) }));
     }
   }
+
+  useEffect(() => {
+    // 无论是否登录，先获取当前动态配置的品牌官网地址
+    fetch('/api/bootstrap')
+      .then((r) => r.json())
+      .then((b) => {
+        if (b?.domainConfig?.wwwDomain) {
+          const proto = b.domainConfig.protocol || window.location.protocol.replace(':', '') || 'https';
+          setWebsiteUrl(`${proto}://${b.domainConfig.wwwDomain}`);
+        } else if (window.location.port === '3001') {
+          setWebsiteUrl(`${window.location.protocol}//${window.location.hostname}`);
+        }
+      })
+      .catch(() => {
+        if (window.location.port === '3001') {
+          setWebsiteUrl(`${window.location.protocol}//${window.location.hostname}`);
+        }
+      });
+  }, []);
 
   useEffect(() => {
     if (token) loadDashboard(token).catch(() => {});
@@ -284,17 +307,21 @@ export default function App() {
   async function handleResetPasswordBySms(e: React.FormEvent) {
     e.preventDefault();
     setResetMsg('');
-    const res = await fetch('/api/admin/auth/reset-password-sms', {
+    const endpoint = resetMode === 'sms' ? '/api/admin/auth/reset-password-sms' : '/api/admin/auth/reset-password-key';
+    const payload = resetMode === 'sms'
+      ? { phone: resetForm.phone, smsCode: resetForm.smsCode, newPassword: resetForm.newPassword }
+      : { recoveryKey: resetForm.recoveryKey, newPassword: resetForm.newPassword };
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(resetForm)
+      body: JSON.stringify(payload)
     });
     const json = await res.json();
     setResetMsg(json.message || '');
     if (json.ok) {
       setTimeout(() => {
         setResetModalOpen(false);
-        setResetForm({ phone: '', smsCode: '', newPassword: '' });
+        setResetForm({ phone: '', smsCode: '', recoveryKey: '', newPassword: '' });
         setAuthMsg('密码已重置成功，请使用新密码登录');
       }, 1200);
     }
@@ -579,7 +606,7 @@ export default function App() {
           <div className="flex items-center justify-between">
             <div className="lg:hidden font-bold tracking-[0.2em] text-base">AIKSTAR ADMIN</div>
             <div className="hidden lg:block text-xs text-[#666666]">安全访问验证 · TLS / Token 保护</div>
-            <a href="/" className="text-xs font-medium text-[#9E784B] hover:underline">
+            <a href={websiteUrl} className="text-sm font-semibold text-[#9E784B] hover:underline">
               返回品牌官网 →
             </a>
           </div>
@@ -697,23 +724,45 @@ export default function App() {
           </div>
         </div>
 
-        {/* 忘记密码：短信验证码重置密码弹窗 */}
+        {/* 忘记密码：双通道自助找回重置弹窗（绑定手机短信 / 企业应急恢复口令） */}
         {resetModalOpen && (
           <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
             <form onSubmit={handleResetPasswordBySms} className="bg-white rounded-2xl max-w-md w-full p-7 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold text-[#111111]">重置管理员后台密码</h3>
+                <h3 className="text-lg font-bold text-[#111111]">找回 / 重置管理员密码</h3>
                 <button type="button" onClick={() => setResetModalOpen(false)} className="text-[#555] cursor-pointer">✕</button>
               </div>
-              <p className="text-xs text-[#475569]">输入管理员绑定的安全手机号并验证短信码即可重置密码（也可在服务器执行 scripts/reset-admin-password.sh 强制重置）。</p>
-              <div className="space-y-3">
-                <input required value={resetForm.phone} onChange={(e) => setResetForm({ ...resetForm, phone: e.target.value })} placeholder="管理员绑定手机号" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
-                <div className="flex gap-2">
-                  <input required value={resetForm.smsCode} onChange={(e) => setResetForm({ ...resetForm, smsCode: e.target.value })} placeholder="6位短信验证码" className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
-                  <button type="button" onClick={handleSendResetSms} className="px-4 py-2.5 rounded-xl border border-[#111111] font-semibold whitespace-nowrap cursor-pointer">获取验证码</button>
-                </div>
-                <input required type="password" value={resetForm.newPassword} onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })} placeholder="设置新密码（至少 6 位）" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#F6F5F2] text-xs">
+                <button
+                  type="button"
+                  onClick={() => { setResetMode('sms'); setResetMsg(''); }}
+                  className={`py-2 rounded-lg font-semibold cursor-pointer ${resetMode === 'sms' ? 'bg-white text-[#111] shadow-sm' : 'text-[#64748B]'}`}
+                >
+                  绑定手机短信找回
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setResetMode('key'); setResetMsg(''); }}
+                  className={`py-2 rounded-lg font-semibold cursor-pointer ${resetMode === 'key' ? 'bg-white text-[#111] shadow-sm' : 'text-[#64748B]'}`}
+                >
+                  企业应急口令找回
+                </button>
               </div>
+              {resetMode === 'sms' ? (
+                <div className="space-y-3">
+                  <input required value={resetForm.phone} onChange={(e) => setResetForm({ ...resetForm, phone: e.target.value })} placeholder="管理员绑定手机号" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                  <div className="flex gap-2">
+                    <input required value={resetForm.smsCode} onChange={(e) => setResetForm({ ...resetForm, smsCode: e.target.value })} placeholder="6位短信验证码" className="flex-1 px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                    <button type="button" onClick={handleSendResetSms} className="px-4 py-2.5 rounded-xl border border-[#111111] font-semibold whitespace-nowrap cursor-pointer">获取验证码</button>
+                  </div>
+                  <input required type="password" value={resetForm.newPassword} onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })} placeholder="设置新密码（至少 6 位）" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <input required value={resetForm.recoveryKey} onChange={(e) => setResetForm({ ...resetForm, recoveryKey: e.target.value })} placeholder="输入服务器 .env 中配置的 ADMIN_RECOVERY_KEY" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] font-mono" />
+                  <input required type="password" value={resetForm.newPassword} onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })} placeholder="设置新密码（至少 6 位）" className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1]" />
+                </div>
+              )}
               {resetMsg && <div className="p-3 rounded-xl bg-[#FAF5EE] text-xs font-medium text-[#7A5930]">{resetMsg}</div>}
               <button type="submit" className="w-full py-3 rounded-full bg-[#111111] text-white font-semibold cursor-pointer">确认重置管理员密码</button>
             </form>
